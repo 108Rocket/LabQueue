@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from labqueue.submissions import SubmissionStore
 
 from labqueue.auth import Account
+from labqueue.start_facts import start_fact
 from labqueue.starts import read_start
 from labqueue.storage import rollback_open_transaction
 
@@ -19,7 +20,9 @@ CancelState = Literal["unknown", "processing", "sealed", "cancelled", "ineligibl
 class CancellationFact(BaseModel):
     request_id: str
     state: CancelState
-    reason: Literal["past_cutoff"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    reason: Literal["past_cutoff", "start_unverified"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class CancellationReceipt(CancellationFact):
@@ -60,9 +63,8 @@ BASE_CANCEL_ELIGIBLE_SQL = """
     ((t.status = 'queued'
       AND NOT EXISTS (SELECT 1 FROM gpu_leases WHERE task_id = t.task_id))
      OR (t.status = 'admitted' AND EXISTS (
-        SELECT 1 FROM gpu_leases l WHERE l.task_id = t.task_id
-          AND l.released_version IS NULL AND l.start_confirmed = 0
-          AND l.execution_evidence = 'not_started' AND l.reconciliation_pending = 0)))
+        SELECT 1 FROM lease_start_facts l WHERE l.task_id = t.task_id
+          AND l.released_version IS NULL AND l.start_fact='not_started')))
     AND NOT EXISTS (SELECT 1 FROM simulated_start_events WHERE task_id = t.task_id)
 """
 CANCEL_ELIGIBLE_SQL = BASE_CANCEL_ELIGIBLE_SQL + """
@@ -95,39 +97,33 @@ def _receipt(db: sqlite3.Connection, task_id: str, fact: CancellationFact) -> Ca
 Action = Literal["accept", "seal", "decide"]
 
 
-def _decide(db: sqlite3.Connection, account: Account, task_id: str) -> tuple[str, str | None]:
+def _decide(store: "SubmissionStore", db: sqlite3.Connection, account: Account,
+            task_id: str) -> tuple[str, str | None]:
     """以完整匹配的执行证据裁决取消，证据不明时保留原领取。"""
     status = db.execute("SELECT status FROM tasks WHERE task_id=?", (task_id,)).fetchone()[0]
-    event = read_start(db, task_id)
-    if event is not None:
-        confirmed = db.execute("""
-            SELECT 1 FROM gpu_leases WHERE task_id=? AND claim_id=? AND gpu_uuid=?
-              AND start_confirmed=1 AND execution_evidence != 'not_started'
-              AND (? != 'running' OR released_version IS NULL)
-        """, (task_id, event.claim_id, event.gpu_uuid, status)).fetchone()
-        if (
-            confirmed and status in ("running", "completed", "failed")
-            and event.task_id == task_id and event.execution_owner_id == account.owner_id
-        ):
-            return "ineligible", "past_cutoff"
-        raise sqlite3.DatabaseError("启动证据不完整，保留原领取待核对")
     if status in ("admitted", "running"):
-        lease = db.execute("""
-            SELECT claim_id FROM gpu_leases WHERE task_id=? AND released_version IS NULL
-              AND start_confirmed=0 AND execution_evidence='not_started'
-              AND reconciliation_pending=0
-        """, (task_id,)).fetchone()
-        if status != "admitted" or lease is None:
-            raise sqlite3.DatabaseError("无法证实尚未启动，保留原领取待核对")
+        lease = db.execute("SELECT claim_id FROM gpu_leases WHERE task_id=? "
+                           "AND released_version IS NULL", (task_id,)).fetchone()
+        if lease is None:
+            raise sqlite3.IntegrityError("无法识别当前领取")
+        fact = start_fact(db, lease[0])
+        if fact == "unknown":
+            store.retain_claim(db, lease[0])
+            return "ineligible", "start_unverified"
+        if fact == "started":
+            return "ineligible", "past_cutoff"
         released = db.execute("""
-            UPDATE gpu_leases SET startup_revoked=1,
+            UPDATE gpu_leases SET startup_revoked=1, reconciliation_pending=0,
                 released_version=(SELECT snapshot_version+1 FROM queue_state WHERE id=1)
             WHERE claim_id=? AND task_id=? AND released_version IS NULL
-              AND start_confirmed=0 AND execution_evidence='not_started'
-              AND reconciliation_pending=0
         """, (lease[0], task_id)).rowcount
         if released != 1:
             raise sqlite3.IntegrityError("取消未能封闭并释放原领取")
+    elif status in ("completed", "failed"):
+        event = read_start(db, task_id)
+        if event and start_fact(db, event.claim_id) == "started":
+            return "ineligible", "past_cutoff"
+        return "ineligible", None
     elif not db.execute(
         f"SELECT 1 FROM tasks t WHERE t.task_id=? AND {BASE_CANCEL_ELIGIBLE_SQL}", (task_id,)
     ).fetchone():
@@ -141,7 +137,8 @@ def _decide(db: sqlite3.Connection, account: Account, task_id: str) -> tuple[str
 
 
 def _transition(
-    db: sqlite3.Connection, account: Account, task_id: str, fact: CancellationFact, action: Action
+    store: "SubmissionStore", db: sqlite3.Connection, account: Account, task_id: str,
+    fact: CancellationFact, action: Action
 ) -> None:
     key = (account.owner_id, task_id, fact.request_id)
     if fact.state == "unknown" and action in ("accept", "seal"):
@@ -156,7 +153,7 @@ def _transition(
             (*key, fact.state),
         )
     elif action == "decide" and fact.state == "processing":
-        fact.state, fact.reason = _decide(db, account, task_id)
+        fact.state, fact.reason = _decide(store, db, account, task_id)
         resolved = db.execute(
             """
             UPDATE cancellation_requests SET state=?, reason=?,
@@ -185,7 +182,7 @@ def _advance_once(
         if action == "decide" and fact.state == "processing":
             db.execute("SAVEPOINT cancel_decision")
             try:
-                _transition(db, account, task_id, fact, action)
+                _transition(store, db, account, task_id, fact, action)
             except sqlite3.Error as error:
                 # 实例锁覆盖整个隔离过程，包括 SQLite 提前释放写权后的异常处理。
                 try:
@@ -214,7 +211,7 @@ def _advance_once(
                 WHERE owner_id=? AND task_id=? AND request_id=?
             """, (account.owner_id, task_id, request_id))
         else:
-            _transition(db, account, task_id, fact, action)
+            _transition(store, db, account, task_id, fact, action)
         receipt = _receipt(db, task_id, fact)
         try:
             db.execute("COMMIT")
@@ -271,12 +268,21 @@ def cancel(
 def recover_cancellations(store: "SubmissionStore") -> bool:
     with closing(store._connect_readonly()) as db:
         pending = db.execute("""
-            SELECT r.owner_id, t.group_id, r.task_id, r.request_id
+            SELECT r.owner_id, t.group_id, r.task_id, r.request_id, l.claim_id
             FROM cancellation_requests r JOIN tasks t USING (owner_id, task_id)
+            LEFT JOIN gpu_leases l ON l.task_id=r.task_id AND l.released_version IS NULL
             WHERE r.state='processing'
         """).fetchall()
     retry = False
-    for owner_id, group_id, task_id, request_id in pending:
+    if any(store.retention_unverified(row[4]) for row in pending):
+        try:
+            store.repair_retention()
+        except sqlite3.Error:
+            pass  # Keep affected requests accepted; continue with unrelated requests below.
+    for owner_id, group_id, task_id, request_id, claim_id in pending:
+        if store.retention_unverified(claim_id):
+            retry = True
+            continue
         try:
             _advance(store, Account(owner_id, group_id), task_id, request_id, "decide")
         except CancellationDeferred:

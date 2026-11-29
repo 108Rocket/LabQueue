@@ -89,7 +89,8 @@ def dispatch_options(db: sqlite3.Connection, state: AdmissionState) -> DispatchO
         SELECT 1 FROM gpu_leases AS lease JOIN tasks AS task USING (task_id)
         WHERE lease.released_version IS NULL AND task.status = 'admitted'
           AND task.enqueue_seq < ? AND lease.start_confirmed = 0
-          AND lease.execution_evidence = 'not_started'
+          AND EXISTS (SELECT 1 FROM lease_start_facts f WHERE f.claim_id=lease.claim_id
+                      AND f.start_fact='not_started')
           AND (lease.admission_generation <> ? OR lease.startup_revoked = 1
                OR lease.reconciliation_pending = 1)
         LIMIT 1
@@ -125,10 +126,14 @@ def record_claim(
         INSERT INTO gpu_leases (claim_id, task_id, gpu_uuid, admission_generation, acquired_version)
         VALUES (?, ?, ?, ?, ?)
         """, (lease.claim_id, task_id, gpu_uuid, admission_generation, version)).rowcount
+    observed = db.execute("""
+        INSERT INTO simulated_claim_observations (claim_id, acquired_at)
+        SELECT ?, clock FROM gpu_admission_state WHERE id=1
+        """, (lease.claim_id,)).rowcount
     updated = db.execute("""
         UPDATE tasks SET status = 'admitted' WHERE task_id = ? AND status = 'queued'
         """, (task_id,)).rowcount
-    if (inserted, updated) != (1, 1):
+    if (inserted, observed, updated) != (1, 1, 1):
         raise sqlite3.IntegrityError("领取时未能同时写入任务状态和租约")
     return lease
 

@@ -51,7 +51,7 @@ function isCancellationFact(fact) {
     && typeof fact.request_id === "string" && taskUuid.test(fact.request_id)
     && Object.hasOwn(cancelLabels, fact.state)
     && (fact.reason === undefined || fact.reason === null
-      || (fact.state === "ineligible" && fact.reason === "past_cutoff"));
+      || (fact.state === "ineligible" && ["past_cutoff", "start_unverified"].includes(fact.reason)));
 }
 
 function isTaskView(task) {
@@ -64,6 +64,17 @@ function isTaskView(task) {
       || typeof task.status !== "string" || !task.status.trim()
       || (task.failure_reason !== undefined
           && (task.status !== "failed" || task.failure_reason !== "oom"))
+      || (task.allocation_unresolved !== undefined && (task.allocation_unresolved !== true
+          || task.execution_fact !== undefined || task.reconciliation_pending !== undefined || task.can_cancel))
+      || (["admitted", "running"].includes(task.status)
+          !== (task.execution_fact !== undefined || task.allocation_unresolved === true))
+      || (task.execution_fact !== undefined
+          && (!["unknown", "not_started", "started"].includes(task.execution_fact)
+            || typeof task.reconciliation_pending !== "boolean"
+            || (task.execution_fact === "started" && task.status !== "running")
+            || (task.execution_fact === "not_started" && task.status !== "admitted")
+            || (task.execution_fact !== "not_started" && task.can_cancel)))
+      || (task.reconciliation_pending !== undefined && task.execution_fact === undefined)
       || typeof task.can_cancel !== "boolean"
       || (task.can_cancel && !["queued", "admitted"].includes(task.status))
       || (task.cancellation !== undefined && (!isCancellationFact(task.cancellation)
@@ -175,6 +186,13 @@ function taskCard(task, outputId) {
     status.textContent = task.failure_reason === "oom"
       ? "失败 · GPU 显存不足（OOM）" : "失败 · 模拟执行方未提供具体原因";
   } else status.textContent = "已离开队列";
+  if (task.allocation_unresolved) status.textContent = "当前 GPU 领取待核对";
+  else if (task.execution_fact === "unknown") status.textContent = "启动事实待核对 · 原卡保留";
+  else if (task.reconciliation_pending && task.execution_fact === "not_started") {
+    status.textContent = "已核实尚未启动 · 原卡保留";
+  } else if (task.execution_fact === "started") {
+    status.textContent = "运行中 · 已过取消截止点";
+  }
   card.append(heading, status);
   if (queued) {
     const reason = document.createElement("p");
@@ -189,7 +207,11 @@ function taskCard(task, outputId) {
   if (task.cancellation) {
     const notice = document.createElement("p");
     notice.textContent = task.cancellation.reason === "past_cutoff"
-      ? "启动已确认，已过取消截止点。本次未取消任务。" : cancelLabels[task.cancellation.state];
+      ? "启动已确认，已过取消截止点。本次未取消任务。"
+      : task.cancellation.reason === "start_unverified"
+        ? (task.execution_fact === "unknown" || task.allocation_unresolved
+          ? "本次未取消，启动事实待核对。" : "本次未取消，裁决时启动事实待核对。")
+        : cancelLabels[task.cancellation.state];
     card.append(notice);
   }
   if (detailId) addCancelControl(card, task);

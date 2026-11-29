@@ -45,6 +45,13 @@ from labqueue.results import (
     initialize_results,
     read_result,
 )
+from labqueue.start_facts import (
+    HEARTBEAT_TIMEOUT,
+    LEASE_TIMEOUT,
+    StartFact,
+    initialize_start_facts,
+    start_fact,
+)
 from labqueue.starts import (
     StartBlocked,
     StartCommitUnknown,
@@ -92,6 +99,9 @@ class TaskView(BaseModel):
     queue_position: int | None
     waiting_reason: WaitingReason | Literal["requeue_required"] | None
     failure_reason: Literal["oom"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    execution_fact: StartFact | None = Field(default=None, exclude_if=lambda v: v is None)
+    reconciliation_pending: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+    allocation_unresolved: bool = Field(default=False, exclude_if=lambda v: not v)
     can_cancel: bool
     cancellation: CancellationFact | None = Field(default=None, exclude_if=lambda v: v is None)
 
@@ -123,6 +133,7 @@ class SubmissionStore:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._execution_lock = Lock()
+        self._unverified_retention: set[str] = set()
         self.cancellation_storage_failed = False
 
     @contextmanager
@@ -132,7 +143,89 @@ class SubmissionStore:
             db.execute("BEGIN IMMEDIATE")
             # SQLite 自动回滚或连接关闭也不会提前解除这把锁。
             with self._execution_lock:
-                yield db
+                try:
+                    yield db
+                finally:
+                    # Verify only committed retention/closure, even on an ambiguous or lost COMMIT.
+                    if self._unverified_retention:
+                        self._verify_retention()
+
+    def _verify_retention(self) -> None:
+        try:
+            with closing(self._connect_readonly()) as observer:
+                observer.execute("BEGIN")
+                for claim_id in tuple(self._unverified_retention):
+                    if observer.execute(
+                        "SELECT 1 FROM gpu_leases WHERE claim_id=? AND "
+                        "(reconciliation_pending=1 OR released_version IS NOT NULL)", (claim_id,)
+                    ).fetchone():
+                        self._unverified_retention.remove(claim_id)
+        except (sqlite3.Error, OSError):
+            pass  # Leave the guard armed until a later committed read succeeds.
+
+    def retain_claim(self, db: sqlite3.Connection, claim_id: str) -> None:
+        self._unverified_retention.add(claim_id)
+        if not db.in_transaction:
+            raise sqlite3.DatabaseError("待核对事务已失去数据库写权")
+        updated = db.execute(
+            "UPDATE gpu_leases SET reconciliation_pending=1 WHERE claim_id=? "
+            "AND released_version IS NULL AND reconciliation_pending=0", (claim_id,)
+        ).rowcount
+        if not db.execute(
+            "SELECT 1 FROM gpu_leases WHERE claim_id=? AND reconciliation_pending=1 "
+            "AND released_version IS NULL", (claim_id,)
+        ).fetchone():
+            raise sqlite3.IntegrityError("无法记入原领取待核对")
+        if updated and db.execute(
+            "UPDATE queue_state SET snapshot_version=snapshot_version+1 WHERE id=1"
+        ).rowcount != 1:
+            raise sqlite3.IntegrityError("无法提交待核对版本")
+
+    def retention_unverified(self, claim_id: str | None) -> bool:
+        with self._execution_lock:
+            return claim_id in self._unverified_retention
+
+    def repair_retention(self) -> None:
+        with self.execution_writer() as db:
+            for claim_id in tuple(self._unverified_retention):
+                if db.execute("SELECT 1 FROM gpu_leases WHERE claim_id=? AND released_version "
+                              "IS NULL", (claim_id,)).fetchone():
+                    self.retain_claim(db, claim_id)
+            db.execute("COMMIT")
+            self._verify_retention()
+            if self._unverified_retention:
+                raise sqlite3.DatabaseError("无法证实原领取保留或封闭")
+
+    def set_start_evidence_visible(self, claim_id: str, visible: bool) -> None:
+        """Trusted simulator control. Visibility and page version change together."""
+        if type(visible) is not bool:
+            raise ValueError("证据可见性必须为布尔值")
+        with self.execution_writer() as db:
+            changed = db.execute(
+                "UPDATE simulated_claim_observations SET evidence_visible=? "
+                "WHERE claim_id=? AND evidence_visible<>?", (visible, claim_id, visible)
+            ).rowcount
+            if changed:
+                if db.execute("UPDATE queue_state SET snapshot_version=snapshot_version+1 "
+                              "WHERE id=1").rowcount != 1:
+                    raise sqlite3.IntegrityError("无法推进证据可见性版本")
+            if not visible:
+                clock = read_admission(db).clock
+                self._reconcile_timeouts(db, clock, clock)
+            db.execute("COMMIT")
+
+    def _reconcile_timeouts(self, db: sqlite3.Connection, previous: int, clock: int) -> None:
+        due = db.execute(
+            "SELECT l.claim_id FROM gpu_leases l LEFT JOIN simulated_claim_observations o "
+            "USING (claim_id) WHERE released_version IS NULL AND "
+            "(acquired_at IS NULL OR (? - acquired_at < ? AND ? - acquired_at >= ?) "
+            "OR ? - acquired_at >= ?)",
+            (previous, HEARTBEAT_TIMEOUT, clock, HEARTBEAT_TIMEOUT, clock, LEASE_TIMEOUT),
+        ).fetchall()
+        unknown = [claim_id for claim_id, in due if start_fact(db, claim_id) == "unknown"]
+        self._unverified_retention.update(unknown)
+        for claim_id in unknown:
+            self.retain_claim(db, claim_id)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=LOCK_WAIT_SECONDS, autocommit=True)
@@ -208,10 +301,25 @@ class SubmissionStore:
             initialize_starts(db)
             initialize_results(db)
             initialize_cancellations(db)
+            initialize_start_facts(db)
             publisher = SimulatedObservations(
-                self._connect, self._connect_readonly, *initialize_observations(db)
+                self._connect, self._connect_readonly, *initialize_observations(db),
+                execution_writer=self.execution_writer, reconcile_timeouts=self._reconcile_timeouts,
             )
+            # Register every old claim before rotation. A failed prior write can leave no trace.
+            active = [claim_id for claim_id, in db.execute(
+                "SELECT claim_id FROM gpu_leases WHERE released_version IS NULL"
+            )]
+            self._unverified_retention.update(active)
             publisher.commit_rotation(db)
+        # A storage outage on one claim must not roll back rotation or unrelated recovery.
+        for claim_id in active:
+            try:
+                with self.execution_writer() as db:
+                    self.retain_claim(db, claim_id)
+                    db.execute("COMMIT")
+            except sqlite3.Error:
+                continue  # The in-memory guard remains until committed retention is verified.
         return publisher
 
     def claim_head(self) -> ClaimResult:
@@ -226,7 +334,7 @@ class SubmissionStore:
     def _claim_head(self) -> ClaimResult:
         result: ClaimResult
         with self.execution_writer() as db:
-            if self.cancellation_storage_failed:
+            if self.cancellation_storage_failed or self._unverified_retention:
                 return ClaimBlocked("gpu_visibility_unknown")
             try:
                 admission = read_admission_for_dispatch(db)
@@ -278,10 +386,10 @@ class SubmissionStore:
         self, executor: Account, task_id: str, claim_id: str, gpu_uuid: str
     ) -> StartResult:
         with self.execution_writer() as db:
-            if self.cancellation_storage_failed:
+            if self.cancellation_storage_failed or self._unverified_retention:
                 return StartBlocked("execution_unverified")
             try:
-                result = decide_start(db, executor, task_id, claim_id, gpu_uuid)
+                result = decide_start(db, executor, task_id, claim_id, gpu_uuid, self.retain_claim)
             except BaseException:
                 rollback_open_transaction(db)
                 raise
@@ -291,19 +399,21 @@ class SubmissionStore:
             except sqlite3.Error as error:
                 if rollback_open_transaction(db):
                     raise
-                commit_error = error
-            else:
-                return result
-
-        if isinstance(result, StartConfirmed):
-            try:
-                with closing(self._connect_readonly()) as db:
-                    committed = read_start(db, task_id)
-            except (sqlite3.Error, OSError) as error:
-                raise StartCommitUnknown("无法读取模拟启动确认") from error
-            if committed is not None and committed == result:
-                return committed
-        raise StartCommitUnknown("无法证实模拟启动已提交") from commit_error
+                if isinstance(result, StartConfirmed):
+                    # Still under the instance lock, so no contender can start on a missing commit
+                    # before we either verify the exact receipt or arm the failed-retention guard.
+                    try:
+                        with closing(self._connect_readonly()) as observer:
+                            observer.execute("BEGIN")
+                            fact = start_fact(observer, claim_id)
+                            if fact == "started" and read_start(observer, task_id) == result:
+                                return result
+                    except (sqlite3.Error, OSError):
+                        fact = "unknown"
+                    if fact != "not_started":
+                        self._unverified_retention.add(claim_id)
+                raise StartCommitUnknown("无法证实模拟启动已提交") from error
+            return result
 
     def report_end(self, executor: Account, report: EndReport) -> EndConfirmed | EndBlocked:
         """由受信任的本地模拟执行方报告结束证据。"""
@@ -401,17 +511,21 @@ class SubmissionStore:
                            FROM tasks WHERE status = 'queued'
                        )
                        SELECT t.task_id, t.name, t.enqueue_seq, t.queued_at, t.status,
-                              ranked.queue_position, r.outcome,
+                              ranked.queue_position, r.outcome, f.start_fact,
+                              f.reconciliation_pending,
                               ({CANCEL_ELIGIBLE_SQL}) AS can_cancel
                        FROM tasks AS t LEFT JOIN ranked ON ranked.task_id = t.task_id
                        LEFT JOIN simulated_results r ON r.task_id = t.task_id
+                       LEFT JOIN lease_start_facts f ON f.task_id=t.task_id
+                           AND f.released_version IS NULL
                        WHERE t.owner_id = ? ORDER BY t.enqueue_seq""",
                     (account.owner_id,),
                 ).fetchall()
             elif self.owns_task(db, account, task_id):
                 rows = db.execute(
                     f"""SELECT t.task_id, t.name, t.enqueue_seq, t.queued_at, t.status,
-                              output.output_id, r.outcome, ({CANCEL_ELIGIBLE_SQL}) AS can_cancel,
+                              output.output_id, r.outcome, f.start_fact, f.reconciliation_pending,
+                              ({CANCEL_ELIGIBLE_SQL}) AS can_cancel,
                               CASE WHEN t.status = 'queued' THEN (
                                   SELECT count(*) + 1 FROM tasks AS earlier
                                   WHERE earlier.status = 'queued'
@@ -419,6 +533,8 @@ class SubmissionStore:
                               ) END AS queue_position
                        FROM tasks AS t LEFT JOIN task_outputs AS output USING (task_id)
                        LEFT JOIN simulated_results r USING (task_id)
+                       LEFT JOIN lease_start_facts f ON f.task_id=t.task_id
+                           AND f.released_version IS NULL
                        WHERE t.task_id = ?""",
                     (task_id,),
                 ).fetchall()
@@ -445,6 +561,11 @@ class SubmissionStore:
                     failure_reason="oom" if row["outcome"] == "oom" else None,
                     queue_position=row["queue_position"],
                     waiting_reason=reason if row["status"] == "queued" else None,
+                    allocation_unresolved=(
+                        row["status"] in ("running", "admitted") and row["start_fact"] is None
+                    ),
+                    execution_fact=row["start_fact"],
+                    reconciliation_pending=row["reconciliation_pending"],
                     can_cancel=row["can_cancel"],
                     cancellation=facts.get(row["task_id"]),
                 )

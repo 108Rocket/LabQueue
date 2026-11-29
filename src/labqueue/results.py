@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from labqueue.auth import Account
+from labqueue.start_facts import start_fact
 from labqueue.starts import read_start
 
 Outcome = Literal["completed", "oom", "failed"]
@@ -84,7 +85,7 @@ def decide_end(
           AND status = 'running' AND released_version IS NULL
           AND start_confirmed = 1 AND execution_evidence != 'not_started'
         """, (*ids, executor.owner_id)).fetchone()
-    if lease is None:
+    if lease is None or start_fact(db, report.claim_id) != "started":
         return EndBlocked("execution_unverified")
 
     version = db.execute("""
