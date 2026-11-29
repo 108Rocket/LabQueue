@@ -51,7 +51,7 @@ development_status:
   epic-3: in-progress
   3-1-取消尚未领取的排队任务: done
   3-2-裁决已领取任务的取消与启动竞争: done
-  3-3-启动事实未知时保留原卡-证据恢复后按事实裁决: review
+  3-3-启动事实未知时保留原卡-证据恢复后按事实裁决: done
   epic-3-retrospective: optional
 
   epic-4: backlog
