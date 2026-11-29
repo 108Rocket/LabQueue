@@ -1499,3 +1499,172 @@ def test_restart_with_selective_retention_outage_keeps_other_request_recovery_li
         assert history(database)["gpu_leases"] == [(*before["gpu_leases"][0][:-1], 1)]
         next_lease = client.app.state.claim_head()
         assert (next_lease.task_id, next_lease.gpu_uuid) == (c, GPU_2)
+
+
+@pytest.fixture
+def two_guarded_claims(database):
+    from labqueue.start_facts import HEARTBEAT_TIMEOUT
+    from labqueue.submissions import Submission
+
+    store = SubmissionStore(database)
+    clock = store.initialize()
+    owner = Account("demo-a", "group-a")
+    for name in ("A", "B", "waiting"):
+        store.submit(owner, Submission(submission_key=uuid4(), name=name, command="echo simulated"))
+    assert clock.publish(clock.begin_collection(), {GPU_1: "idle", GPU_2: "idle"})
+    leases = [store.claim_head(), store.claim_head()]
+    keys = [str(uuid4()), str(uuid4())]
+    for lease, key in zip(leases, keys, strict=True):
+        assert cancellations._advance(store, owner, lease.task_id, key, "accept").state == (
+            "processing"
+        )
+        store.set_start_evidence_visible(lease.claim_id, False)
+    before = history(database)
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("""CREATE TRIGGER refuse_all BEFORE UPDATE OF reconciliation_pending
+                      ON gpu_leases BEGIN SELECT RAISE(ROLLBACK, 'timeout write failed'); END""")
+    with pytest.raises(sqlite3.DatabaseError, match="timeout write failed"):
+        clock.advance_clock(HEARTBEAT_TIMEOUT)
+    assert history(database) == before
+    assert all(store.retention_unverified(lease.claim_id) for lease in leases)
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("DROP TRIGGER refuse_all")
+        db.execute("""CREATE TRIGGER refuse_a BEFORE UPDATE OF reconciliation_pending ON gpu_leases
+                      WHEN OLD.task_id=(SELECT task_id FROM tasks ORDER BY enqueue_seq LIMIT 1)
+                      BEGIN SELECT RAISE(ROLLBACK, 'A offline'); END""")
+    # If B's original decision runs, it can now cancel and leave a healthy card free.
+    store.set_start_evidence_visible(leases[1].claim_id, True)
+    return store, owner, leases, keys
+
+
+def assert_recovery_isolates_a(store, owner, leases, keys):
+    from labqueue.leases import ClaimBlocked
+    from labqueue.starts import StartBlocked
+
+    a, b = leases
+    before = history(store.path)
+    rounds = []
+    for _ in range(2):
+        assert cancellations.recover_cancellations(store)
+        rounds.append(history(store.path))
+    assert [s["cancellation_requests"][1][3] for s in rounds] == ["cancelled", "cancelled"]
+    first, second = rounds
+    assert first == second
+    assert store.retention_unverified(a.claim_id) and not store.retention_unverified(b.claim_id)
+    with pytest.raises(sqlite3.DatabaseError):
+        store.repair_retention()
+    assert first["tasks"][0] == before["tasks"][0]
+    assert first["tasks"][1][7] == "cancelled"
+    original_a, terminal_b = first["cancellation_requests"]
+    assert original_a == before["cancellation_requests"][0] and original_a[3] == "processing"
+    assert terminal_b[2] == keys[1] and terminal_b[5] == first["queue_state"][0][2]
+    assert first["gpu_leases"][0] == before["gpu_leases"][0]
+    assert first["gpu_leases"][1][:5] == before["gpu_leases"][1][:5]
+    assert first["gpu_leases"][1][5] == terminal_b[5]
+    assert first["simulated_start_events"] == []
+    assert store.confirm_start(owner, task_id=a.task_id, claim_id=a.claim_id, gpu_uuid=a.gpu_uuid
+                               ) == StartBlocked("execution_unverified")
+    assert store.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+    assert cancellations.cancel(store, owner, b.task_id, keys[1]).state == "cancelled"
+    assert history(store.path) == first
+    return terminal_b
+
+
+def finish_recovery_after_healing(store, owner, leases, keys, terminal_b):
+    a, b = leases
+    with closing(sqlite3.connect(store.path)) as db:
+        db.execute("DROP TRIGGER refuse_a")
+    store.set_start_evidence_visible(a.claim_id, True)
+    assert not cancellations.recover_cancellations(store)
+    resolved = history(store.path)
+    assert resolved["cancellation_requests"][0][2:4] == (keys[0], "cancelled")
+    assert resolved["cancellation_requests"][1] == terminal_b
+    assert [r[5] for r in resolved["gpu_leases"]] == [
+        r[5] for r in resolved["cancellation_requests"]
+    ]
+    assert resolved["simulated_start_events"] == []
+    assert resolved["tasks"][0][7] == resolved["tasks"][1][7] == "cancelled"
+    assert cancellations.cancel(store, owner, b.task_id, keys[1]).state == "cancelled"
+    assert history(store.path) == resolved
+
+
+def test_repair_of_b_commits_while_a_retention_write_fails(two_guarded_claims, monkeypatch):
+    store, owner, leases, keys = two_guarded_claims
+    before = history(store.path)
+    before_b_decision = []
+    advance = cancellations._advance
+
+    def observe(store, account, task, key, action):
+        if task == leases[1].task_id and key == keys[1] and action == "decide":
+            assert store.retention_unverified(leases[0].claim_id)
+            assert not store.retention_unverified(leases[1].claim_id)
+            before_b_decision.append(history(store.path))
+        return advance(store, account, task, key, action)
+
+    monkeypatch.setattr(cancellations, "_advance", observe)
+    terminal_b = assert_recovery_isolates_a(store, owner, leases, keys)
+    isolated, = before_b_decision
+    a, b = before["gpu_leases"]
+    assert isolated["gpu_leases"] == [a, (*b[:-1], 1)]
+    assert isolated["queue_state"][0][2] == before["queue_state"][0][2] + 1
+    for table in ("tasks", "cancellation_requests", "simulated_start_events"):
+        assert isolated[table] == before[table]
+    finish_recovery_after_healing(store, owner, leases, keys, terminal_b)
+
+
+def test_committed_b_verified_after_a_read_closes_connection_across_restart(
+    database, two_guarded_claims, monkeypatch
+):
+    _, owner, leases, keys = two_guarded_claims
+    a, b = leases
+
+    class AFirst(set):
+        def __iter__(self):
+            return iter(sorted(super().__iter__(), key=lambda key: key != a.claim_id))
+
+    attempts = []
+    open_read = SubmissionStore._connect_readonly
+
+    class SelectiveRead:
+        def __init__(self, db):
+            self.db = db
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            if sql.startswith("SELECT 1 FROM gpu_leases WHERE claim_id=? AND ("):
+                attempts.append((parameters[0], self))
+                if parameters == (a.claim_id,):
+                    self.db.close()
+                    raise sqlite3.OperationalError("A verification connection lost")
+            return self.db.execute(sql, parameters)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SubmissionStore, "_connect_readonly", lambda s: SelectiveRead(open_read(s)))
+        for _ in range(2):
+            restarted = SubmissionStore(database)
+            # Control iteration order only; startup registers both actual outstanding leases.
+            restarted._unverified_retention = AFirst()
+            attempts.clear()
+            clock = restarted.initialize()
+            assert clock.publish(clock.begin_collection(), {GPU_1: "idle", GPU_2: "idle"})
+            after_restart = history(database)
+            assert [r[-1] for r in after_restart["gpu_leases"]] == [0, 1]
+            assert [r[3] for r in after_restart["cancellation_requests"]] == ["processing"] * 2
+            assert restarted.retention_unverified(a.claim_id)
+            assert not restarted.retention_unverified(b.claim_id)
+            assert any(
+                earlier == a.claim_id and later == b.claim_id and first is not second
+                for (earlier, first), (later, second) in zip(attempts, attempts[1:], strict=False)
+            )
+        terminal_b = assert_recovery_isolates_a(restarted, owner, leases, keys)
+        fresh = SubmissionStore(database)
+        fresh.initialize()
+        assert fresh.retention_unverified(a.claim_id)
+        saved = history(database)
+        for _ in range(2):
+            assert cancellations.recover_cancellations(fresh)
+            assert cancellations.cancel(fresh, owner, b.task_id, keys[1]).state == "cancelled"
+        assert history(database) == saved
+    finish_recovery_after_healing(fresh, owner, leases, keys, terminal_b)

@@ -151,17 +151,17 @@ class SubmissionStore:
                         self._verify_retention()
 
     def _verify_retention(self) -> None:
-        try:
-            with closing(self._connect_readonly()) as observer:
-                observer.execute("BEGIN")
-                for claim_id in tuple(self._unverified_retention):
+        for claim_id in tuple(self._unverified_retention):
+            try:
+                with closing(self._connect_readonly()) as observer:
+                    observer.execute("BEGIN")
                     if observer.execute(
                         "SELECT 1 FROM gpu_leases WHERE claim_id=? AND "
                         "(reconciliation_pending=1 OR released_version IS NOT NULL)", (claim_id,)
                     ).fetchone():
                         self._unverified_retention.remove(claim_id)
-        except (sqlite3.Error, OSError):
-            pass  # Leave the guard armed until a later committed read succeeds.
+            except (sqlite3.Error, OSError):
+                continue  # A lost read connection leaves just this claim unverified.
 
     def retain_claim(self, db: sqlite3.Connection, claim_id: str) -> None:
         self._unverified_retention.add(claim_id)
@@ -186,13 +186,21 @@ class SubmissionStore:
             return claim_id in self._unverified_retention
 
     def repair_retention(self) -> None:
-        with self.execution_writer() as db:
-            for claim_id in tuple(self._unverified_retention):
-                if db.execute("SELECT 1 FROM gpu_leases WHERE claim_id=? AND released_version "
-                              "IS NULL", (claim_id,)).fetchone():
-                    self.retain_claim(db, claim_id)
-            db.execute("COMMIT")
-            self._verify_retention()
+        with self._execution_lock:
+            outstanding = tuple(self._unverified_retention)
+        for claim_id in outstanding:
+            try:
+                with self.execution_writer() as db:
+                    # Another writer may have closed or verified this claim before BEGIN.
+                    if claim_id not in self._unverified_retention:
+                        continue
+                    if db.execute("SELECT 1 FROM gpu_leases WHERE claim_id=? AND released_version "
+                                  "IS NULL", (claim_id,)).fetchone():
+                        self.retain_claim(db, claim_id)
+                    db.execute("COMMIT")
+            except (sqlite3.Error, OSError):
+                continue  # Each claim gets its own transaction and committed verification.
+        with self._execution_lock:
             if self._unverified_retention:
                 raise sqlite3.DatabaseError("无法证实原领取保留或封闭")
 
@@ -313,13 +321,10 @@ class SubmissionStore:
             self._unverified_retention.update(active)
             publisher.commit_rotation(db)
         # A storage outage on one claim must not roll back rotation or unrelated recovery.
-        for claim_id in active:
-            try:
-                with self.execution_writer() as db:
-                    self.retain_claim(db, claim_id)
-                    db.execute("COMMIT")
-            except sqlite3.Error:
-                continue  # The in-memory guard remains until committed retention is verified.
+        try:
+            self.repair_retention()
+        except sqlite3.DatabaseError:
+            pass  # Keep execution closed for the unverified claims while serving recovery.
         return publisher
 
     def claim_head(self) -> ClaimResult:
