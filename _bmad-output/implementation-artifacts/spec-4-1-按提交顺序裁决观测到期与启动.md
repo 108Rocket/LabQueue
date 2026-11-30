@@ -70,7 +70,7 @@ context: ['{project-root}/_bmad-output/implementation-artifacts/epic-4-context.m
 
 ## Verification
 
-项目环境运行 `uv run --locked python scripts/check_env.py`、`uv run --locked ruff check .`、全量 Python 与 Node 测试。实施后记录本地证据并提交当前分支，Sprint 停在 review。
+以下基线与构建验证记录来自实施阶段。
 
 ### 基线 ce19712
 
@@ -95,6 +95,15 @@ context: ['{project-root}/_bmad-output/implementation-artifacts/epic-4-context.m
 
 单独运行 `tests/test_cancellations.py` 的六组故障保护用例，23 项通过。包括取消记录持久化失败和原领取保留写入失败时的提前解锁窗口、旧终局在写锁竞争下重放、证据不完整时保留原卡、A 写入故障时 B 独立补记，以及 A 的读取连接关闭后仍能核实 B 的持久记录。
 
-### 待联调及评审
+### 独立复审与收尾 · 2026-11-30
 
-Story 4.2 接续核对后封闭旧领取、释放原租约、按原序回队与阻止后到任务越过。列表和详情的呈现待 UX 复核。Story 4.6 汇总跨重启故障与 NFR-01 综合证据。Sprint 条目为 `review`，等待独立验收。
+复审对象为 `ce19712..19e83de`。在本地单工作进程、共享 `SubmissionStore`、双卡模拟范围内，Story 4.1 通过独立复审，未发现合并阻塞。复审核对了三类异常下的原卡保留、到期与启动的两种提交顺序、旧领取重放、两页共享快照版本，以及 Story 3.2／3.3 的故障保护。[独立复审会话](codex://threads/01a22c9f-caa3-7853-982f-a4630d0bc2c5)
+
+- **仓库回归**　复审在 `19e83de` 上重跑，Python 214 项通过（169.33 秒），页面 71 项通过。启动检查、Ruff 和 `git diff --check ce19712..19e83de` 均通过。本次复审未重跑旧基线对照。
+- **临时补充验证**　10 项全部通过，单独计数。8 项将初检连接关闭或自动回滚分别与查询失败、漏卡、到期、占用未知组合，验证恢复有效观测后旧领取仍被拒绝。另 2 项验证已启动后到期、初检连接故障时重放仍返回原回执。独立连接确认持久状态未变。这 10 项未计入上述仓库测试数量。
+
+构建交接时，故事卡 `done` 表示构建完成，Sprint `review` 表示等待独立验收。本次独立复审通过后，故事卡和 Sprint 的 Story 4.1 条目统一为 `done`。
+
+### 待联调及验证
+
+Story 4.2 接续核对后的实际回队、原租约释放与阻止后到任务越过。实机 UX、真实 GPU 监测与执行、综合 NFR 仍待验证。Story 4.6 接续跨重启故障与 NFR-01 综合取证。
