@@ -121,7 +121,8 @@ def test_start_commit_fault_and_replay(client, database, admitted_start, monkeyp
         else:
             with pytest.raises(StartCommitUnknown):
                 start(executor, **request)
-    assert len(writers) == len(readonly) == 1
+    assert len(writers) == 1
+    assert len(readonly) == (2 if fault == "read_unavailable" else 1)
 
     if fault == "not_committed":
         assert start_state(database) == before
@@ -144,6 +145,9 @@ def test_start_commit_fault_and_replay(client, database, admitted_start, monkeyp
     assert task["status"] == "running"
     assert task["queue_position"] is None and task["waiting_reason"] is None
 
+    if fault == "read_unavailable":
+        assert start(executor, **request) == StartBlocked("execution_unverified")
+        client.app.state.repair_retention()
     client.app.state.observations.advance_clock(observation.deadline)
     after_expiry = start_state(database)
     for _ in range(2):
@@ -218,7 +222,11 @@ def test_blocked_start_leaves_committed_state_untouched(
     before = start_state(database)
     assert before[1] == []
     assert client.app.state.confirm_start(executor, **request) == StartBlocked(reason)
-    assert start_state(database) == before
+    if reason == "execution_unverified":
+        leases, events, tasks, version = before
+        assert start_state(database) == ([(*leases[0][:-1], 1)], events, tasks, version + 1)
+    else:
+        assert start_state(database) == before
 
 
 def test_start_rolls_back_confirmation_event_and_version_together(client, database, admitted_start):
@@ -255,9 +263,11 @@ def test_start_stops_if_durable_evidence_cannot_be_read(
 
     with monkeypatch.context() as patch:
         patch.setattr(SubmissionStore, "_connect", connect_without_evidence)
-        with pytest.raises(sqlite3.DatabaseError, match="prohibited"):
-            client.app.state.confirm_start(Account("demo-a", "group-a"), **request)
-    assert start_state(database) == before
+        assert client.app.state.confirm_start(Account("demo-a", "group-a"), **request) == (
+            StartBlocked("execution_unverified")
+        )
+    leases, events, tasks, version = before
+    assert start_state(database) == ([(*leases[0][:-1], 1)], events, tasks, version + 1)
 
 
 def test_busy_start_rereads_expiry_after_acquiring_write_lock(
@@ -336,11 +346,13 @@ def test_story_2_2_database_adds_start_events_without_updating_old_claim(
     store = SubmissionStore(database)
     observations = store.initialize()
     assert observations.publish(observations.begin_collection(), {GPU_1: "idle", GPU_2: "idle"})
-    assert start_state(database)[:3] == before[:3]
+    leases, events, tasks, _ = before
+    retained = ([(*leases[0][:-1], 1)], events, tasks)
+    assert start_state(database)[:3] == retained
     assert store.confirm_start(Account("demo-a", "group-a"), **request) == StartBlocked(
-        "claim_invalidated"
+        "reconciliation_pending"
     )
-    assert start_state(database)[:3] == before[:3]
+    assert start_state(database)[:3] == retained
 
 
 def test_two_simulated_cards_start_only_their_matching_tasks(client, database):
@@ -609,7 +621,7 @@ def test_earlier_requeue_eligibility_blocks_later_claim(
     begin, head_read, evidence_read, committed = (
         statements.index("BEGIN IMMEDIATE"),
         next(i for i, sql in enumerate(statements) if "ORDER BY enqueue_seq LIMIT 1" in sql),
-        next(i for i, sql in enumerate(statements) if "lease.execution_evidence" in sql),
+        next(i for i, sql in enumerate(statements) if "lease_start_facts" in sql),
         statements.index("COMMIT"),
     )
     assert begin < head_read < evidence_read < committed
@@ -994,12 +1006,12 @@ def test_end_is_atomic_and_original_gpu_handoff(client, database, monkeypatch, o
             assert restarted.app.state.report_end(owner, report) == result
             _, saved = owner_task(restarted, login(restarted), task_id)
             assert (saved["status"], saved["failure_reason"]) == ("failed", "oom")
-            assert history(database) == intervals
+            assert history(database) == [intervals[0], (*intervals[1][:-1], 1)]
 
 
 @pytest.mark.parametrize("change", [
     "no_start", "wrong_claim", "wrong_gpu", "wrong_task", "wrong_owner", "still_running",
-    "can_use_gpu", "unknown_result", "missing_start_event",
+    "can_use_gpu", "unknown_result", "missing_start_event", "hidden_start",
 ])
 def test_unverified_end_preserves_original_gpu(client, database, admitted_start, change):
     _, _, args = admitted_start
@@ -1007,6 +1019,8 @@ def test_unverified_end_preserves_original_gpu(client, database, admitted_start,
     if change != "no_start":
         assert isinstance(client.app.state.confirm_start(owner, **args), StartConfirmed)
     report = EndReport(**args, outcome="completed", execution_ended=True, gpu_use_ended=True)
+    if change == "hidden_start":
+        client.app.state.set_start_evidence_visible(args["claim_id"], False)
     if change == "missing_start_event":
         with closing(sqlite3.connect(database)) as db, db:
             db.execute("DELETE FROM simulated_start_events")
@@ -1129,3 +1143,328 @@ def test_past_cutoff_cancellation_preserves_execution_until_result(
         assert after_fresh[table] == ended[table]
     assert client.post(fresh_path, headers=headers).json() == fresh
     assert all_history(database) == after_fresh
+
+@pytest.mark.parametrize("timeout_first", [False, True], ids=["A2-start-retry", "A1-timeouts"])
+def test_unknown_start_retains_original_card(client, database, monkeypatch, timeout_first):
+    from threading import local
+
+    from labqueue.start_facts import HEARTBEAT_TIMEOUT, LEASE_TIMEOUT
+
+    owner = Account("demo-a", "group-a")
+    headers = login(client)
+    a, b = [api_submit(client, headers)["task_id"] for _ in range(2)]
+    publish(client, {GPU_1: "idle", GPU_2: "busy"})
+    lease = client.app.state.claim_head()
+    args = dict(task_id=a, claim_id=lease.claim_id, gpu_uuid=GPU_1)
+    store = client.app.state.confirm_start.__self__
+    store.set_start_evidence_visible(lease.claim_id, False)
+    original, events, tasks, version = start_state(database)
+    clock = client.app.state.observations.advance_clock
+    if timeout_first:
+        clock(HEARTBEAT_TIMEOUT)
+        assert start_state(database) == ([(*original[0][:-1], 1)], events, tasks, version + 1)
+        clock(LEASE_TIMEOUT)
+        publish(client, None)
+        publish(client, {GPU_1: "idle", GPU_2: "busy"})
+    else:
+        clock(HEARTBEAT_TIMEOUT - 1)
+        assert start_state(database) == (original, events, tasks, version)
+    # Suspend the cancelling/starting writer while the other real commands reach BEGIN.
+    held, finish = Event(), Event()
+    contenders = {name: Event() for name in (["claim", "start"] if timeout_first else ["claim"])}
+    caller = local()
+    connect = store._connect
+
+    class Pause:
+        def __init__(self):
+            self.db = connect()
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            action = getattr(caller, "action", None)
+            if sql == "BEGIN IMMEDIATE" and action in contenders:
+                contenders[action].set()
+            if "UPDATE gpu_leases SET reconciliation_pending=1" in sql and action == "first":
+                held.set()
+                assert finish.wait(10)
+            return self.db.execute(sql, parameters)
+
+    def run(action):
+        caller.action = action
+        if action == "claim":
+            return store.claim_head()
+        if action == "first" and timeout_first:
+            from labqueue.cancellations import cancel
+            return cancel(store, owner, a, str(uuid4()))
+        return store.confirm_start(owner, **args)
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=3) as pool:
+        patch.setattr(store, "_connect", Pause)
+        first = pool.submit(run, "first")
+        try:
+            assert held.wait(10)
+            later = [pool.submit(run, action) for action in contenders]
+            assert all(event.wait(10) for event in contenders.values())
+            assert history(database)[0][-1] == int(timeout_first)
+        finally:
+            finish.set()
+        decision = first.result(10)
+        if timeout_first:
+            assert decision.reason == "start_unverified"
+        else:
+            assert decision == StartBlocked("execution_unverified")
+        assert later[0].result(10) == ClaimBlocked("gpu_busy")
+        if timeout_first:
+            assert later[1].result(10) == StartBlocked("execution_unverified")
+    assert start_state(database)[:3] == (
+        [(*original[0][:-1], 1)], [], [(a, "admitted"), (b, "queued")]
+    )
+    with closing(sqlite3.connect(database)) as db:
+        requests, = db.execute("SELECT count(*) FROM cancellation_requests").fetchone()
+        assert requests == int(timeout_first)
+        now, generation, available = db.execute(
+            "SELECT clock, admission_generation, gpu_1_available FROM gpu_admission_state"
+        ).fetchone()
+        assert now == (LEASE_TIMEOUT if timeout_first else HEARTBEAT_TIMEOUT - 1)
+        assert available == 1
+        if timeout_first:
+            assert generation > lease.admission_generation
+        else:
+            assert generation == lease.admission_generation
+
+@pytest.mark.parametrize("commit_start", [True, False])
+def test_uncertain_start_readback_respects_visibility(client, database, admitted_start,
+                                                      monkeypatch, commit_start):
+    _, _, args = admitted_start
+    store = client.app.state.confirm_start.__self__
+    account = Account("demo-a", "group-a")
+    connect = store._connect
+
+    class LoseCommit:
+        def __init__(self):
+            self.db = connect()
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            if sql != "COMMIT":
+                return self.db.execute(sql, parameters)
+            if commit_start:
+                self.db.execute(sql)
+            self.db.close()
+            with closing(sqlite3.connect(database)) as other, other:
+                other.execute("UPDATE simulated_claim_observations SET evidence_visible=0")
+                other.execute("UPDATE queue_state SET snapshot_version=snapshot_version+1")
+            raise sqlite3.OperationalError("uncertain start")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect", LoseCommit)
+        with pytest.raises(StartCommitUnknown):
+            store.confirm_start(account, **args)
+    store.set_start_evidence_visible(args["claim_id"], True)
+    assert store.confirm_start(account, **args) == StartBlocked("execution_unverified")
+    assert store.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+    store.repair_retention()
+    result = store.confirm_start(account, **args)
+    assert isinstance(result, StartConfirmed) if commit_start else (
+        result == StartBlocked("reconciliation_pending")
+    )
+    leases, events, _, _ = start_state(database)
+    assert len(events) == int(commit_start)
+    assert leases[0][5] is None and leases[0][-1] == 1
+
+
+def test_timeout_protects_both_unknown_claims_before_first_write(client, database):
+    from labqueue.start_facts import HEARTBEAT_TIMEOUT
+
+    owner = Account("demo-a", "group-a")
+    headers = login(client)
+    for _ in range(2):
+        api_submit(client, headers)
+    publish(client, {GPU_1: "idle", GPU_2: "idle"})
+    store = client.app.state.confirm_start.__self__
+    claims = [store.claim_head(), store.claim_head()]
+    starts = [dict(task_id=c.task_id, claim_id=c.claim_id, gpu_uuid=c.gpu_uuid) for c in claims]
+    for claim in claims:
+        store.set_start_evidence_visible(claim.claim_id, False)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("""CREATE TRIGGER deny_first BEFORE UPDATE OF reconciliation_pending
+                      ON gpu_leases BEGIN SELECT RAISE(ROLLBACK, 'first failed'); END""")
+    with pytest.raises(sqlite3.Error, match="first failed"):
+        client.app.state.observations.advance_clock(HEARTBEAT_TIMEOUT)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("DROP TRIGGER deny_first")
+    for claim in claims:
+        store.set_start_evidence_visible(claim.claim_id, True)
+    for args in starts:
+        assert store.confirm_start(owner, **args) == StartBlocked("execution_unverified")
+    store.repair_retention()
+    assert [row[-1] for row in history(database)] == [1, 1]
+    for args in starts:
+        assert store.confirm_start(owner, **args) == StartBlocked("reconciliation_pending")
+    assert start_state(database)[1] == []
+
+
+@pytest.mark.parametrize("loss", [
+    "hidden_after_expiry", "missing_at_lease_deadline", "hidden_before_lease_deadline",
+])
+def test_overdue_lease_loses_start_evidence(client, database, admitted_start, loss):
+    from labqueue.start_facts import HEARTBEAT_TIMEOUT, LEASE_TIMEOUT
+
+    _, _, args = admitted_start
+    clock = client.app.state.observations.advance_clock
+    clock(HEARTBEAT_TIMEOUT)
+    assert history(database)[0][-1] == 0
+    if loss == "hidden_after_expiry":
+        clock(LEASE_TIMEOUT + 1)
+        client.app.state.set_start_evidence_visible(args["claim_id"], False)
+    elif loss == "missing_at_lease_deadline":
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("DELETE FROM simulated_claim_observations")
+        clock(LEASE_TIMEOUT)
+    else:
+        clock(HEARTBEAT_TIMEOUT + 1)
+        client.app.state.set_start_evidence_visible(args["claim_id"], False)
+        clock(LEASE_TIMEOUT - 1)
+        assert history(database)[0][-1] == 0
+        clock(LEASE_TIMEOUT)
+    assert history(database)[0][-1] == 1
+    client.app.state.set_start_evidence_visible(args["claim_id"], True)
+    assert isinstance(client.app.state.confirm_start(Account("demo-a", "group-a"), **args),
+                      StartBlocked)
+
+
+def test_conflicting_second_start_for_same_claim_is_unknown(client, database, admitted_start):
+    headers, _, args = admitted_start
+    owner = Account("demo-a", "group-a")
+    client.app.state.confirm_start(owner, **args)
+    second = api_submit(client, headers)["task_id"]
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("""INSERT INTO simulated_start_events
+                      SELECT ?, claim_id, gpu_uuid, execution_owner_id, started_at, snapshot_version
+                      FROM simulated_start_events""", (second,))
+    assert client.app.state.confirm_start(owner, **args) == StartBlocked("execution_unverified")
+    state = start_state(database)
+    assert state[0][0][-1] == 1
+    report = EndReport(**args, outcome="completed", execution_ended=True, gpu_use_ended=True)
+    assert isinstance(client.app.state.report_end(owner, report), EndBlocked)
+    assert start_state(database) == state
+    receipt = client.post(f"/api/tasks/{args['task_id']}/cancellations/{uuid4()}", headers=headers)
+    assert receipt.json()["reason"] == "start_unverified"
+    assert history(database) == state[0]
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_only_legacy_upgrade_backfills_claim_evidence(database, legacy):
+    owner = Account("demo-a", "group-a")
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        headers = login(client)
+        for _ in range(2):
+            api_submit(client, headers)
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        a, b = [client.app.state.claim_head() for _ in range(2)]
+        args = dict(task_id=a.task_id, claim_id=a.claim_id, gpu_uuid=a.gpu_uuid)
+        original = client.app.state.confirm_start(owner, **args)
+    with closing(sqlite3.connect(database)) as db, db:
+        if legacy:
+            db.execute("DROP TABLE simulated_claim_observations")
+        else:
+            db.execute("DELETE FROM simulated_claim_observations")
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        headers = login(client)
+        rows = client.get("/api/tasks", headers=headers).json()["tasks"]
+        assert [t["execution_fact"] for t in rows] == (
+            ["started", "not_started"] if legacy else ["unknown", "unknown"]
+        )
+        assert rows[1]["can_cancel"] == legacy
+        assert [t["task_id"] for t in rows] == [a.task_id, b.task_id]
+        result = client.app.state.confirm_start(owner, **args)
+        assert result == (original if legacy else StartBlocked("execution_unverified"))
+        decision = client.post(f"/api/tasks/{b.task_id}/cancellations/{uuid4()}", headers=headers)
+        assert decision.json()["state"] == ("cancelled" if legacy else "ineligible")
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("SELECT count(*) FROM simulated_claim_observations").fetchone() == (
+                2 if legacy else 0,
+            )
+            assert db.execute("SELECT count(*) FROM simulated_start_events").fetchone() == (1,)
+            assert db.execute("SELECT released_version IS NULL FROM gpu_leases WHERE claim_id=?",
+                              (b.claim_id,)).fetchone() == (not legacy,)
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_active_task_with_missing_lease_shows_unresolved_allocation(
+    client, database, admitted_start, running
+):
+    headers, _, args = admitted_start
+    b = api_submit(client, headers)["task_id"]
+    if running:
+        client.app.state.confirm_start(Account("demo-a", "group-a"), **args)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("UPDATE gpu_leases SET released_version=acquired_version+1")
+    rows = client.get("/api/tasks", headers=headers).json()["tasks"]
+    assert [row["task_id"] for row in rows] == [args["task_id"], b]
+    a = rows[0]
+    assert a["allocation_unresolved"] and not a["can_cancel"]
+    assert "execution_fact" not in a and "reconciliation_pending" not in a
+    detail = client.get(f"/api/tasks/{args['task_id']}", headers=headers).json()["task"]
+    assert detail == a
+
+
+def test_clock_retries_busy_only_on_writer_entry(client, database, monkeypatch):
+    store = client.app.state.confirm_start.__self__
+    connect = store._connect
+    attempts = []
+
+    class Busy:
+        def __init__(self):
+            self.db = connect()
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            if sql == "BEGIN IMMEDIATE":
+                attempts.append(self.db)
+                if len(attempts) == 1:
+                    error = sqlite3.OperationalError("busy acquiring clock writer")
+                    error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                    raise error
+            return self.db.execute(sql, parameters)
+
+    monkeypatch.setattr(store, "_connect", Busy)
+    client.app.state.observations.advance_clock(2)
+    assert len(attempts) == 2 and attempts[0] is not attempts[1]
+    assert committed_admission(database)[0].clock == 2
+
+
+def test_failed_legacy_claim_migration_rolls_back_table_and_rotation(
+    client, database, admitted_start, monkeypatch
+):
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("DROP TABLE simulated_claim_observations")
+    before = committed_admission(database)
+    store = SubmissionStore(database)
+    connect = store._connect
+
+    def deny_backfill():
+        db = connect()
+        db.set_authorizer(lambda op, table, *_: sqlite3.SQLITE_DENY
+                          if op == sqlite3.SQLITE_INSERT and table == "simulated_claim_observations"
+                          else sqlite3.SQLITE_OK)
+        return db
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect", deny_backfill)
+        with pytest.raises(sqlite3.DatabaseError):
+            store.initialize()
+    assert committed_admission(database) == before
+    with closing(sqlite3.connect(database)) as db:
+        assert not db.execute("SELECT 1 FROM sqlite_schema "
+                              "WHERE name='simulated_claim_observations'").fetchall()
+    store.initialize()
+    with closing(sqlite3.connect(database)) as db:
+        rows = db.execute("SELECT evidence_visible FROM simulated_claim_observations").fetchall()
+        assert rows == [(1,)]

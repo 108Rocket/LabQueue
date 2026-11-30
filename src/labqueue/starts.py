@@ -1,11 +1,13 @@
 """本地模拟启动的裁决及持久回执。"""
 
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
 from labqueue.auth import Account
 from labqueue.observations import read_admission_for_dispatch
+from labqueue.start_facts import start_fact
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,12 +57,13 @@ def read_start(db: sqlite3.Connection, task_id: str) -> StartConfirmed | None:
 
 
 def decide_start(
-    db: sqlite3.Connection, executor: Account, task_id: str, claim_id: str, gpu_uuid: str
+    db: sqlite3.Connection, executor: Account, task_id: str, claim_id: str, gpu_uuid: str,
+    retain: Callable[[sqlite3.Connection, str], None],
 ) -> StartResult:
     """在调用方持有的写事务中裁决启动。"""
     current = db.execute("""
         SELECT task.owner_id, task.status, lease.admission_generation, lease.startup_revoked,
-               lease.reconciliation_pending, lease.start_confirmed, lease.execution_evidence
+               lease.reconciliation_pending
         FROM gpu_leases AS lease JOIN tasks AS task USING (task_id)
         WHERE lease.task_id = ? AND lease.claim_id = ? AND lease.gpu_uuid = ?
           AND lease.released_version IS NULL
@@ -72,24 +75,22 @@ def decide_start(
     if current["status"] not in ("admitted", "running"):
         return StartBlocked("task_not_admitted")
 
-    event = read_start(db, task_id)
-    if event is not None:
-        # 已证实的启动确认可读回，即使后续执行结果进入待核对。
-        if (
-            current["status"] == "running"
-            and current["start_confirmed"] == 1
-            and current["execution_evidence"] != "not_started"
-            and (event.claim_id, event.gpu_uuid, event.execution_owner_id)
-            == (claim_id, gpu_uuid, executor.owner_id)
-        ):
+    fact = start_fact(db, claim_id)
+    if fact == "started":
+        try:
+            event = read_start(db, task_id)
+        except sqlite3.Error:
+            event = None
+        if event is not None:
             return event
+        fact = "unknown"
+    if fact == "unknown":
+        retain(db, claim_id)
         return StartBlocked("execution_unverified")
     if current["reconciliation_pending"] or db.execute(
         "SELECT 1 FROM cancellation_recovery_blocks WHERE task_id=?", (task_id,)
     ).fetchone():
         return StartBlocked("reconciliation_pending")
-    if current["start_confirmed"] or current["execution_evidence"] != "not_started":
-        return StartBlocked("execution_unverified")
     if current["status"] != "admitted":
         return StartBlocked("task_not_admitted")
 

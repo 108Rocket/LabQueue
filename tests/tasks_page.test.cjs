@@ -17,7 +17,10 @@ const task = {
 };
 
 function snapshot(detail, version, changes = {}) {
-  const row = { ...task, ...changes };
+  const active = ["admitted", "running"].includes(changes.status);
+  const execution = active ? { execution_fact: changes.status === "running" ? "started" : "not_started",
+    reconciliation_pending: false } : {};
+  const row = { ...task, ...execution, ...changes };
   return detail ? { snapshot_version: version, task: row }
     : { snapshot_version: version, tasks: [row] };
 }
@@ -1133,4 +1136,85 @@ for (const detail of [false, true]) {
       }
     });
   }
+}
+
+for (const detail of [false, true]) {
+  test(`启动待核对的旧终局与当前资格分别呈现在${detail ? "详情" : "列表"}`, async () => {
+    const shared = makeSharedVersionStore();
+    const command = makePage(true, shared);
+    const page = detail ? command : makePage(false, shared);
+    const admitted = { status: "admitted", queue_position: null, waiting_reason: null, can_cancel: true };
+    command.reply(0, snapshot(true, "2", admitted));
+    if (!detail) page.reply(0, snapshot(false, "2", admitted));
+    await settle();
+    const click = command.button("取消任务").fire("click");
+    await settle();
+    const request_id = command.fetches[1].path.split("/").at(-1);
+    const cancellation = { request_id, state: "ineligible", reason: "start_unverified" };
+    const before = page.rows();
+    command.reply(1, { task_id: taskId, snapshot_version: "4", ...cancellation });
+    await settle();
+    if (!detail) await page.fire("storage", { key: versionKey });
+    assert.equal(page.rows(), before);
+    assert.match(page.feedback(), /上次确认/);
+    const unknown = { ...admitted, can_cancel: false, execution_fact: "unknown",
+      reconciliation_pending: true, cancellation };
+    command.reply(2, snapshot(true, "4", unknown));
+    await click;
+    if (!detail) {
+      const read = page.refresh();
+      page.reply(1, snapshot(false, "4", unknown));
+      await read;
+    }
+    assert.match(page.rows(), /启动事实待核对 · 原卡保留/);
+    assert.match(page.rows(), /本次未取消，启动事实待核对/);
+    assert.doesNotMatch(page.rows(), /已取消/);
+    const reopened = makePage(true, shared);
+    assert.match(reopened.fetches[0].path, new RegExp(request_id));
+    reopened.reply(0, snapshot(true, "3", { ...admitted, cancellation }));
+    await settle();
+    assert.ok(!reopened.button("取消任务"));
+    for (const invalid of [
+      { ...admitted, cancellation, execution_fact: undefined },
+      { ...admitted, execution_fact: "not_started",
+        cancellation: { ...cancellation, request_id: "58d3dc13-67b6-427b-81fb-524090a6f733" } },
+    ]) {
+      const read = reopened.refresh();
+      reopened.reply(reopened.fetches.length - 1, snapshot(true, "5", invalid));
+      await read;
+      assert.ok(!reopened.button("取消任务"));
+    }
+    const read = reopened.refresh();
+    reopened.reply(reopened.fetches.length - 1, snapshot(true, "5", {
+      ...admitted, reconciliation_pending: true, execution_fact: "not_started", cancellation }));
+    await read;
+    assert.match(reopened.rows(), /已核实尚未启动/);
+    assert.match(reopened.rows(), /本次未取消，裁决时启动事实待核对/);
+    assert.ok(!reopened.button("取消任务").disabled);
+    assert.ok(reopened.fetches.every((request) => request.method !== "POST"));
+    const running = reopened.refresh();
+    reopened.reply(reopened.fetches.length - 1, snapshot(true, "6", { ...unknown,
+      status: "running", execution_fact: "started" }));
+    await running;
+    assert.match(reopened.rows(), /已过取消截止点/);
+    assert.match(reopened.rows(), /本次未取消，裁决时启动事实待核对/);
+    assert.ok(!reopened.button("取消任务"));
+  });
+}
+
+for (const detail of [true, false]) {
+  test(`当前领取无法定位时${detail ? "详情" : "列表"}保留可读画面`, async () => {
+    const page = makePage(detail);
+    const full = snapshot(detail, "7", { status: "running", can_cancel: false,
+      queue_position: null, waiting_reason: null, allocation_unresolved: true,
+      execution_fact: undefined, reconciliation_pending: undefined });
+    if (!detail) full.tasks.push({ ...task, name: "其他排队任务",
+      task_id: "58d3dc13-67b6-427b-81fb-524090a6f733" });
+    page.reply(0, full);
+    await settle();
+    assert.match(page.rows(), /当前 GPU 领取待核对/);
+    assert.doesNotMatch(page.rows(), /原卡保留/);
+    assert.ok(!page.button("取消任务"));
+    if (!detail) assert.match(page.rows(), /其他排队任务/);
+  });
 }

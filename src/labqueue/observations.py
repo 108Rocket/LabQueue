@@ -6,7 +6,7 @@ import hmac
 import secrets
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, ExitStack, closing, contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Literal
 from uuid import uuid4
@@ -238,7 +238,11 @@ class SimulatedObservations:
         connect_readonly: Callable[[], sqlite3.Connection],
         publisher_generation: int,
         publisher_id: str,
+        execution_writer: Callable[[], AbstractContextManager[sqlite3.Connection]],
+        reconcile_timeouts: Callable[[sqlite3.Connection, int, int], None],
     ) -> None:
+        self._execution_writer = execution_writer
+        self._reconcile_timeouts = reconcile_timeouts
         self._connect = connect
         self._connect_readonly = connect_readonly
         self._publisher_generation = publisher_generation
@@ -336,7 +340,8 @@ class SimulatedObservations:
     def replace_publisher(self) -> SimulatedObservations:
         publisher_id = uuid4().hex
         replacement = SimulatedObservations(
-            self._connect, self._connect_readonly, self._publisher_generation + 1, publisher_id
+            self._connect, self._connect_readonly, self._publisher_generation + 1, publisher_id,
+            self._execution_writer, self._reconcile_timeouts,
         )
         with self._write(commit=replacement.commit_rotation) as db:
             before = read_admission(db)
@@ -368,10 +373,19 @@ class SimulatedObservations:
         """推进到给定的模拟时间，和已到期状态一起提交。"""
         if type(seconds) is not int or not 0 <= seconds <= MAX_CLOCK_SECONDS:
             raise ValueError("模拟时钟必须为 SQLite 整数范围内的非负秒数")
-        with self._write() as db:
+        with ExitStack() as stack:
+            try:
+                db = stack.enter_context(self._execution_writer())
+            except sqlite3.OperationalError as error:
+                if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
+                    raise
+                db = stack.enter_context(self._execution_writer())
             before = read_admission(db)
             self._require_current(before)
-            _save(db, before, _expire(replace(before, clock=max(before.clock, seconds))))
+            clock = max(before.clock, seconds)
+            _save(db, before, _expire(replace(before, clock=clock)))
+            self._reconcile_timeouts(db, before.clock, clock)
+            db.execute("COMMIT")
 
     def publish(self, token: CollectionToken, reports: Mapping[str, Occupancy] | None) -> bool:
         """返回是否已提交发布。提交结果无法核实时抛出 PublicationCommitUnknown。"""

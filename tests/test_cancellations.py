@@ -32,6 +32,7 @@ def history(path):
         "simulated_results",
         "cancellation_requests",
         "cancellation_recovery_blocks",
+        "simulated_claim_observations",
     )
     with closing(sqlite3.connect(path)) as observer:
         observer.execute("BEGIN")
@@ -312,14 +313,14 @@ def test_transient_failure_recovers_original_id_without_client_replay(database, 
     retry_started, healthy, finished = Event(), Event(), Event()
     attempts = []
 
-    def fail_once(db, account, task_id, fact, action):
+    def fail_once(store, db, account, task_id, fact, action):
         if action == "decide":
             attempts.append(fact.request_id)
             if len(attempts) == 1:
                 raise sqlite3.OperationalError("synthetic decision outage")
             retry_started.set()
             assert healthy.wait(10)
-        transition(db, account, task_id, fact, action)
+        transition(store, db, account, task_id, fact, action)
 
     advance = cancellations._advance
 
@@ -357,11 +358,11 @@ def test_overlapped_accept_seal_have_one_winner(database, monkeypatch, first):
     advance = cancellations._advance_once
     second = "accept" if first == "seal" else "seal"
 
-    def hold_write_lock(db, account, task_id, fact, action):
+    def hold_write_lock(store, db, account, task_id, fact, action):
         if action == first:
             holding.set()
             assert competing.wait(10)
-        transition(db, account, task_id, fact, action)
+        transition(store, db, account, task_id, fact, action)
 
     def enter(store, account, task_id, request_id, action):
         if action == second:
@@ -519,17 +520,17 @@ def test_admitted_cancel_start_commit_order_and_lost_receipt(database, monkeypat
         original = cancellations._transition
         accepted = []
 
-        def pause(db, actor, task_id, fact, action):
+        def pause(store, db, actor, task_id, fact, action):
             if action == "decide":
                 accepted.append(history(database))
                 if first == "cancel":
-                    original(db, actor, task_id, fact, action)
+                    original(store, db, actor, task_id, fact, action)
                     # 写入尚未提交，独立连接仍只见原任务、原租约和受理记录。
                     assert history(database) == accepted[-1]
                     entered.set()
                     assert proceed.wait(10)
                     return
-            original(db, actor, task_id, fact, action)
+            original(store, db, actor, task_id, fact, action)
 
         advance = cancellations._advance_once
 
@@ -644,13 +645,26 @@ def test_incomplete_start_evidence_or_release_failure_preserves_original_lease(
                 db.execute(changes[fault])
                 db.commit()
         if fault == "read_failure":
-            def unavailable(db, task_id):
-                raise sqlite3.OperationalError("synthetic evidence read failure")
-            monkeypatch.setattr(cancellations, "read_start", unavailable)
+            client.app.state.set_start_evidence_visible(lease.claim_id, False)
         monkeypatch.setattr(client.app.state, "wake_recovery", lambda: None)
         before = history(database)
         key = str(uuid4())
-        assert client.post(command(task, key), headers=owner).status_code == 503
+        response = client.post(command(task, key), headers=owner)
+        if fault == "pending":
+            assert response.json()["state"] == "cancelled"
+            assert history(database)["gpu_leases"][0][5] is not None
+            return
+        if fault not in {
+            "release_failure", "task_failure", "resolution_failure", "version_failure"
+        }:
+            assert response.json()["reason"] == "start_unverified"
+            after = history(database)
+            assert after["tasks"] == before["tasks"]
+            assert after["simulated_start_events"] == before["simulated_start_events"]
+            assert after["gpu_leases"] == [(*before["gpu_leases"][0][:-1], 1)]
+            assert after["cancellation_requests"][0][2:4] == (key, "ineligible")
+            return
+        assert response.status_code == 503
         after = history(database)
         for table in ("tasks", "gpu_leases", "simulated_start_events", "simulated_results"):
             assert after[table] == before[table]
@@ -725,7 +739,7 @@ def test_restart_recovers_accepted_id_after_start_won(database, monkeypatch):
         after = history(database)
         row, = after["cancellation_requests"]
         assert row[2:4] == (key, "ineligible") and row[-1] == "past_cutoff"
-        assert after["gpu_leases"] == before["gpu_leases"]
+        assert after["gpu_leases"] == [(*before["gpu_leases"][0][:-1], 1)]
         assert after["simulated_start_events"] == before["simulated_start_events"]
         for suffix in ("", "/seal"):
             receipt = client.post(command(task, key) + suffix, headers=headers).json()
@@ -782,15 +796,15 @@ def test_two_cancel_ids_race_release_original_lease_once(database, monkeypatch):
             local_request.id = key
             return advance(store, actor, task_id, key, action)
 
-        def pause(db, actor, task_id, fact, action):
+        def pause(store, db, actor, task_id, fact, action):
             if fact.request_id == first and action == "decide":
                 before = history(database)
-                transition(db, actor, task_id, fact, action)
+                transition(store, db, actor, task_id, fact, action)
                 assert history(database) == before
                 holding.set()
                 assert proceed.wait(10)
                 return
-            transition(db, actor, task_id, fact, action)
+            transition(store, db, actor, task_id, fact, action)
 
         monkeypatch.setattr(
             SubmissionStore, "_connect", lambda store: ObserveWrites(connect(store))
@@ -833,7 +847,7 @@ def test_recovery_isolates_failed_request_and_retries_without_unsafe_start(
     from labqueue.starts import StartBlocked
 
     healthy, b_recovered, a_recovered = Event(), Event(), Event()
-    read_start, advance = cancellations.read_start, cancellations._advance
+    decide, advance = cancellations._decide, cancellations._advance
     with ExitStack() as stack:
         client = stack.enter_context(TestClient(create_app(database), base_url=BASE_URL))
         headers = login(client)
@@ -847,10 +861,10 @@ def test_recovery_isolates_failed_request_and_retries_without_unsafe_start(
         for task, key in ((a, ka), (b, kb)):
             cancellations._advance(store, owner, task, key, "accept")
 
-        def faulty_read(db, task):
+        def faulty_read(store, db, account, task):
             if task == a and not healthy.is_set():
-                raise sqlite3.OperationalError("synthetic per-task evidence outage")
-            return read_start(db, task)
+                raise sqlite3.OperationalError("synthetic per-task decision storage outage")
+            return decide(store, db, account, task)
 
         def observe_recovery(store, account, task, key, action):
             result = advance(store, account, task, key, action)
@@ -858,7 +872,7 @@ def test_recovery_isolates_failed_request_and_retries_without_unsafe_start(
                 (a_recovered if task == a else b_recovered).set()
             return result
 
-        monkeypatch.setattr(cancellations, "read_start", faulty_read)
+        monkeypatch.setattr(cancellations, "_decide", faulty_read)
         monkeypatch.setattr(cancellations, "_advance", observe_recovery)
         if restart:
             stack.close()
@@ -871,7 +885,8 @@ def test_recovery_isolates_failed_request_and_retries_without_unsafe_start(
         assert_view(client, headers, a, "admitted", False)
         assert_view(client, headers, b, "cancelled", False)
         blocked = history(database)
-        assert blocked["gpu_leases"] == before_lease
+        expected_lease = [(*before_lease[0][:-1], int(restart))]
+        assert blocked["gpu_leases"] == expected_lease
         assert blocked["cancellation_recovery_blocks"] == [("demo-a", a, ka)]
         assert blocked["simulated_start_events"] == []
         # 运行中分支仍在有效观测代际内，阻断来自原 ID 的持久标记。
@@ -881,14 +896,14 @@ def test_recovery_isolates_failed_request_and_retries_without_unsafe_start(
         api_submit(client, headers)
         publish(client, {GPU_1: "idle", GPU_2: "busy"})
         assert isinstance(client.app.state.claim_head(), ClaimBlocked)
-        assert history(database)["gpu_leases"] == before_lease
+        assert history(database)["gpu_leases"] == expected_lease
         b_terminal = next(row for row in blocked["cancellation_requests"] if row[2] == kb)
         stack.close()
         client = stack.enter_context(TestClient(create_app(database), base_url=BASE_URL))
         headers = login(client)
         retained = history(database)
         assert retained["cancellation_recovery_blocks"] == [("demo-a", a, ka)]
-        assert retained["gpu_leases"] == before_lease
+        assert retained["gpu_leases"] == [(*before_lease[0][:-1], 1)]
         assert next(row for row in retained["cancellation_requests"] if row[2] == kb) == b_terminal
         assert_view(client, headers, a, "admitted", False)
         assert client.app.state.confirm_start(owner, **args) == StartBlocked(
@@ -896,7 +911,7 @@ def test_recovery_isolates_failed_request_and_retries_without_unsafe_start(
         )
         publish(client, {GPU_1: "idle", GPU_2: "busy"})
         assert isinstance(client.app.state.claim_head(), ClaimBlocked)
-        assert history(database)["gpu_leases"] == before_lease
+        assert history(database)["gpu_leases"] == retained["gpu_leases"]
         healthy.set()
         assert a_recovered.wait(10)  # 无客户端重发，由服务定时重试。
         after = history(database)
@@ -928,9 +943,9 @@ def test_uncommittable_recovery_block_fails_closed(database, monkeypatch, reject
                           BEGIN SELECT RAISE({failure}); END""")
         before = history(database)
         with monkeypatch.context() as patch:
-            def fail(db, task_id):
-                raise sqlite3.OperationalError("synthetic evidence failure")
-            patch.setattr(cancellations, "read_start", fail)
+            def fail(store, db, account, task_id):
+                raise sqlite3.OperationalError("synthetic decision storage failure")
+            patch.setattr(cancellations, "_decide", fail)
             message = (
                 "synthetic block failure" if rejection == "ABORT" else "无法证实取消恢复阻断记录"
             )
@@ -963,9 +978,9 @@ def test_queued_recovery_block_repeated_failure_and_success(database, monkeypatc
         key = str(uuid4())
         cancellations._advance(store, Account("demo-a", "group-a"), task, key, "accept")
         with monkeypatch.context() as patch:
-            def fail(db, task_id):
-                raise sqlite3.OperationalError("synthetic queued evidence outage")
-            patch.setattr(cancellations, "read_start", fail)
+            def fail(store, db, account, task_id):
+                raise sqlite3.OperationalError("synthetic queued decision storage outage")
+            patch.setattr(cancellations, "_decide", fail)
             assert cancellations.recover_cancellations(store)
             before = history(database)
             assert cancellations.recover_cancellations(store)
@@ -999,9 +1014,9 @@ def test_blocked_recovery_allows_only_confirmed_start_replay(database, monkeypat
         key = str(uuid4())
         cancellations._advance(store, owner, task, key, "accept")
         with monkeypatch.context() as patch:
-            def fail(db, task_id):
-                raise sqlite3.OperationalError("synthetic confirmed evidence read failure")
-            patch.setattr(cancellations, "read_start", fail)
+            def fail(store, db, account, task_id):
+                raise sqlite3.OperationalError("synthetic confirmed decision storage failure")
+            patch.setattr(cancellations, "_decide", fail)
             assert cancellations.recover_cancellations(store)
             before = history(database)
             assert client.app.state.confirm_start(owner, **args) == started
@@ -1021,7 +1036,7 @@ def test_recovery_block_commit_failure_stays_closed_until_restart(database, monk
     from labqueue.starts import StartBlocked
 
     healthy, recovered = Event(), Event()
-    read_start, advance = cancellations.read_start, cancellations._advance
+    decide, advance = cancellations._decide, cancellations._advance
     with TestClient(create_app(database), base_url=BASE_URL) as client:
         headers = login(client)
         task = api_submit(client, headers)["task_id"]
@@ -1035,10 +1050,10 @@ def test_recovery_block_commit_failure_stays_closed_until_restart(database, monk
         connect = store._connect
         commits = []
 
-        def faulty_read(db, task_id):
+        def faulty_read(store, db, account, task_id):
             if task_id == task and not healthy.is_set():
-                raise sqlite3.OperationalError("synthetic evidence outage")
-            return read_start(db, task_id)
+                raise sqlite3.OperationalError("synthetic decision storage outage")
+            return decide(store, db, account, task_id)
 
         class LoseBlockCommit:
             def __init__(self, db):
@@ -1060,7 +1075,7 @@ def test_recovery_block_commit_failure_stays_closed_until_restart(database, monk
                     raise sqlite3.OperationalError("synthetic lost block commit")
                 return self.db.execute(sql, parameters)
 
-        monkeypatch.setattr(cancellations, "read_start", faulty_read)
+        monkeypatch.setattr(cancellations, "_decide", faulty_read)
         with monkeypatch.context() as patch:
             patch.setattr(store, "_connect", lambda: LoseBlockCommit(connect()))
             with pytest.raises(sqlite3.Error, match="synthetic lost block commit"):
@@ -1089,7 +1104,7 @@ def test_recovery_block_commit_failure_stays_closed_until_restart(database, monk
         headers = login(client)
         isolated = history(database)
         assert isolated["cancellation_recovery_blocks"] == [("demo-a", task, key)]
-        assert isolated["gpu_leases"] == before["gpu_leases"]
+        assert isolated["gpu_leases"] == [(*before["gpu_leases"][0][:-1], 1)]
         assert_view(client, headers, task, "admitted", False)
         assert client.app.state.confirm_start(owner, **args) == StartBlocked(
             "reconciliation_pending"
@@ -1164,8 +1179,8 @@ def test_execution_entries_during_unreported_block_failure(database, monkeypatch
                     raise sqlite3.OperationalError("injected close")
                 return self.db.execute(sql, parameters)
 
-        def unavailable(db, task_id):
-            raise sqlite3.OperationalError("injected evidence failure")
+        def unavailable(store, db, account, task_id):
+            raise sqlite3.OperationalError("injected decision storage failure")
 
         def compete(action):
             caller.action = action
@@ -1175,7 +1190,7 @@ def test_execution_entries_during_unreported_block_failure(database, monkeypatch
 
         with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=3) as workers:
             patch.setattr(store, "_connect", lambda: PauseFault(connect()))
-            patch.setattr(cancellations, "read_start", unavailable)
+            patch.setattr(cancellations, "_decide", unavailable)
             recovery = workers.submit(cancellations.recover_cancellations, store)
             try:
                 assert database_unlocked.wait(10)
@@ -1205,3 +1220,451 @@ def test_execution_entries_during_unreported_block_failure(database, monkeypatch
         assert recovered["gpu_leases"][0][5] == recovered["cancellation_requests"][0][5]
         publish(client, {GPU_1: "idle", GPU_2: "idle"})
         assert client.app.state.claim_head().task_id == b
+
+@pytest.mark.parametrize("started", [True, False], ids=["A4-confirmed", "A5-not-started"])
+def test_unknown_decision_survives_lost_reply_and_evidence_recovery(database, monkeypatch, started):
+    from labqueue.starts import StartBlocked, StartCommitUnknown, StartConfirmed
+
+    account = Account("demo-a", "group-a")
+    key = str(uuid4())
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        owner = login(client)
+        a = api_submit(client, owner)["task_id"]
+        publish(client, {GPU_1: "idle", GPU_2: "busy"})
+        lease = client.app.state.claim_head()
+        store = client.app.state.confirm_start.__self__
+        args = dict(task_id=a, claim_id=lease.claim_id, gpu_uuid=GPU_1)
+        connect = store._connect
+
+        class LostReply:
+            def __init__(self):
+                self.db = connect()
+
+            def __getattr__(self, name):
+                return getattr(self.db, name)
+
+            def execute(self, sql, parameters=()):
+                if sql == "COMMIT":
+                    assert history(database) == accepted
+                cursor = self.db.execute(sql, parameters)
+                if sql == "COMMIT":
+                    self.db.close()
+                    raise sqlite3.OperationalError("lost decision reply")
+                return cursor
+
+        if started:
+            accepted = history(database)
+            def no_confirmation():
+                raise sqlite3.OperationalError("start receipt unreadable")
+            with monkeypatch.context() as patch:
+                patch.setattr(store, "_connect", LostReply)
+                patch.setattr(store, "_connect_readonly", no_confirmation)
+                with pytest.raises(StartCommitUnknown):
+                    store.confirm_start(account, **args)
+        store.set_start_evidence_visible(lease.claim_id, False)
+        before = history(database)
+        cancellations._advance(store, account, a, key, "accept")
+        accepted = history(database)
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "_connect", LostReply)
+            decision = cancellations._advance(store, account, a, key, "decide")
+            assert decision.reason == "start_unverified"
+        committed = history(database)
+        assert committed["gpu_leases"] == [(*before["gpu_leases"][0][:-1], 1)]
+        assert committed["cancellation_requests"][0][3] == "ineligible"
+
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        owner = login(client)
+        store = client.app.state.confirm_start.__self__
+        assert history(database)["cancellation_requests"] == committed["cancellation_requests"]
+        unknown = client.get(f"/api/tasks/{a}?request_id={key}", headers=owner).json()
+        assert unknown["task"]["execution_fact"] == "unknown"
+        assert not unknown["task"]["can_cancel"]
+        store.set_start_evidence_visible(lease.claim_id, True)
+        detail = client.get(f"/api/tasks/{a}?request_id={key}", headers=owner).json()
+        listing = client.get(f"/api/tasks?pending={a}.{key}", headers=owner).json()
+        assert detail == {"snapshot_version": listing["snapshot_version"],
+                          "task": listing["tasks"][0]}
+        assert int(detail["snapshot_version"]) > int(unknown["snapshot_version"])
+        task = detail["task"]
+        assert (task["execution_fact"], task["reconciliation_pending"], task["can_cancel"]) == (
+            "started" if started else "not_started", True, not started)
+        assert task["cancellation"] == {
+            "state": "ineligible", "reason": "start_unverified", "request_id": key}
+        before = history(database)
+        assert client.post(command(a, key), headers=owner).json()["reason"] == "start_unverified"
+        replay = store.confirm_start(account, **args)
+        if started:
+            assert isinstance(replay, StartConfirmed)
+        else:
+            assert replay == StartBlocked("reconciliation_pending")
+        assert history(database) == before
+        new_id = str(uuid4())
+        decision = client.post(command(a, new_id), headers=owner).json()
+        after = history(database)
+        assert len(after["simulated_start_events"]) == int(started)
+        assert after["cancellation_requests"][0] == before["cancellation_requests"][0]
+        if started:
+            assert decision["reason"] == "past_cutoff"
+            assert after["gpu_leases"] == before["gpu_leases"]
+        else:
+            assert decision["state"] == "cancelled"
+            assert len(after["gpu_leases"]) == 1
+            assert after["gpu_leases"][0][5:7] == (int(decision["snapshot_version"]), 1)
+            assert after["cancellation_requests"][1][5] == int(decision["snapshot_version"])
+
+@pytest.mark.parametrize(("origin", "fault", "restart"), [
+    ("start", "rollback", False), ("clock", "closed", True),
+    ("cancel", "rollback", True), ("start", "ignored", True),
+])
+def test_failed_retention_closes_admission_before_sqlite_unlock(
+    database, monkeypatch, origin, fault, restart
+):
+    from labqueue.leases import ClaimBlocked
+    from labqueue.start_facts import HEARTBEAT_TIMEOUT
+    from labqueue.starts import StartBlocked
+
+    unlocked, propagate, has_writer = Event(), Event(), Event()
+    attempting = {action: Event() for action in ("claim", "start")}
+    caller = local()
+    account = Account("demo-a", "group-a")
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        owner = login(client)
+        a, b = [api_submit(client, owner)["task_id"] for _ in range(2)]
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        lease = client.app.state.claim_head()
+        args = dict(task_id=a, claim_id=lease.claim_id, gpu_uuid=GPU_1)
+        store = client.app.state.confirm_start.__self__
+        store.set_start_evidence_visible(lease.claim_id, False)
+        key = str(uuid4())
+        if origin == "cancel":
+            cancellations._advance(store, account, a, key, "accept")
+        if fault in ("rollback", "ignored"):
+            effect = "ROLLBACK, 'retention failed'" if fault == "rollback" else "IGNORE"
+            with closing(sqlite3.connect(database)) as db:
+                db.execute(f"""CREATE TRIGGER deny_retention BEFORE UPDATE OF reconciliation_pending
+                           ON gpu_leases BEGIN SELECT RAISE({effect}); END""")
+        before = history(database)
+        connect = store._connect
+
+        class Pause:
+            def __init__(self):
+                self.db = connect()
+                self.marked = False
+
+            def __getattr__(self, name):
+                return getattr(self.db, name)
+
+            def execute(self, sql, parameters=()):
+                action = getattr(caller, "action", None)
+                if sql == "BEGIN IMMEDIATE" and action in attempting:
+                    attempting[action].set()
+                    cursor = self.db.execute(sql, parameters)
+                    has_writer.set()
+                    return cursor
+                if "UPDATE gpu_leases SET reconciliation_pending=1" in sql:
+                    self.marked = True
+                    try:
+                        return self.db.execute(sql, parameters)
+                    except sqlite3.IntegrityError:
+                        assert not self.db.in_transaction
+                        unlocked.set()
+                        assert propagate.wait(10)
+                        raise
+                if self.marked and sql == "COMMIT" and fault == "closed":
+                    self.db.close()
+                    unlocked.set()
+                    assert propagate.wait(10)
+                    raise sqlite3.OperationalError("lost retention commit")
+                return self.db.execute(sql, parameters)
+
+        def compete(action):
+            caller.action = action
+            if action == "claim":
+                return store.claim_head()
+            return store.confirm_start(account, **args)
+
+        def fail():
+            if origin == "start":
+                return store.confirm_start(account, **args)
+            if origin == "clock":
+                return client.app.state.observations.advance_clock(HEARTBEAT_TIMEOUT)
+            return cancellations._advance(store, account, a, key, "decide")
+
+        with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=3) as pool:
+            patch.setattr(store, "_connect", Pause)
+            failing = pool.submit(fail)
+            if fault != "ignored":
+                try:
+                    assert unlocked.wait(10)
+                    rivals = {action: pool.submit(compete, action) for action in attempting}
+                    assert all(event.wait(10) for event in attempting.values())
+                    assert has_writer.wait(10)
+                    assert history(database) == before
+                finally:
+                    propagate.set()
+            with pytest.raises(sqlite3.Error):
+                failing.result(10)
+            if fault != "ignored":
+                assert rivals["start"].result(10) == StartBlocked("execution_unverified")
+                assert rivals["claim"].result(10) == ClaimBlocked("gpu_visibility_unknown")
+        assert history(database) == before
+        # Place visibility back BEFORE rechecking and before constructing a fresh process.
+        store.set_start_evidence_visible(lease.claim_id, True)
+        restored = history(database)
+        assert compete("start") == StartBlocked("execution_unverified")
+        assert compete("claim") == ClaimBlocked("gpu_visibility_unknown")
+        assert history(database) == restored
+        if fault != "closed":
+            with closing(sqlite3.connect(database)) as db:
+                db.execute("DROP TRIGGER deny_retention")
+        if not restart:
+            store.repair_retention()
+            after = history(database)
+            assert after["gpu_leases"] == [(*before["gpu_leases"][0][:-1], 1)]
+            assert compete("start") == StartBlocked("reconciliation_pending")
+            return
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        after = history(database)
+        original, = after["gpu_leases"]
+        assert original[:5] == before["gpu_leases"][0][:5]
+        assert original[-1] == int(origin != "cancel")
+        assert after["simulated_start_events"] == []
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        assert isinstance(client.app.state.confirm_start(account, **args), StartBlocked)
+        if origin == "cancel":
+            assert original[5] == after["cancellation_requests"][0][5]
+            assert client.app.state.claim_head().task_id == b
+        else:
+            assert original[5] is None
+            assert client.app.state.claim_head() == ClaimBlocked("requeue_required")
+
+
+def test_restart_with_selective_retention_outage_keeps_other_request_recovery_live(
+    database, monkeypatch
+):
+    from labqueue.leases import ClaimBlocked
+    from labqueue.starts import StartBlocked
+
+    owner = Account("demo-a", "group-a")
+    ids = [str(uuid4()), str(uuid4())]
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        headers = login(client)
+        a, b, c = [api_submit(client, headers)["task_id"] for _ in range(3)]
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        lease = client.app.state.claim_head()
+        store = client.app.state.confirm_start.__self__
+        store.set_start_evidence_visible(lease.claim_id, False)
+        for task, key in zip((a, b), ids, strict=True):
+            cancellations._advance(store, owner, task, key, "accept")
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("""CREATE TRIGGER fail_old_claim BEFORE UPDATE OF reconciliation_pending
+                          ON gpu_leases WHEN OLD.task_id=(SELECT task_id FROM tasks
+                          ORDER BY enqueue_seq LIMIT 1)
+                          BEGIN SELECT RAISE(ROLLBACK, 'storage offline'); END""")
+            generation, = db.execute(
+                "SELECT admission_generation FROM gpu_admission_state"
+            ).fetchone()
+    finished = Event()
+    advance = cancellations._advance
+
+    def observe(store, account, task, key, action):
+        receipt = advance(store, account, task, key, action)
+        if task == a and action == "decide" and receipt.reason == "start_unverified":
+            finished.set()
+        return receipt
+
+    monkeypatch.setattr(cancellations, "_advance", observe)
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        headers = login(client)
+        with closing(sqlite3.connect(database)) as db:
+            rotated, = db.execute("SELECT admission_generation FROM gpu_admission_state").fetchone()
+        assert rotated > generation
+        assert_view(client, headers, b, "cancelled", False)
+        path = f"/api/tasks/{a}?request_id={ids[0]}"
+        fact = client.get(path, headers=headers).json()["task"]["cancellation"]
+        assert fact["state"] == "processing"
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        assert client.app.state.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+        args = dict(task_id=a, claim_id=lease.claim_id, gpu_uuid=GPU_1)
+        assert client.app.state.confirm_start(owner, **args) == StartBlocked("execution_unverified")
+        before = history(database)
+        assert before["gpu_leases"][0][-1] == 0 and before["simulated_start_events"] == []
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("DROP TRIGGER fail_old_claim")
+        assert finished.wait(10)
+        assert client.get(path, headers=headers).json()["task"]["cancellation"]["reason"] == (
+            "start_unverified"
+        )
+        assert history(database)["gpu_leases"] == [(*before["gpu_leases"][0][:-1], 1)]
+        next_lease = client.app.state.claim_head()
+        assert (next_lease.task_id, next_lease.gpu_uuid) == (c, GPU_2)
+
+
+@pytest.fixture
+def two_guarded_claims(database):
+    from labqueue.start_facts import HEARTBEAT_TIMEOUT
+    from labqueue.submissions import Submission
+
+    store = SubmissionStore(database)
+    clock = store.initialize()
+    owner = Account("demo-a", "group-a")
+    for name in ("A", "B", "waiting"):
+        store.submit(owner, Submission(submission_key=uuid4(), name=name, command="echo simulated"))
+    assert clock.publish(clock.begin_collection(), {GPU_1: "idle", GPU_2: "idle"})
+    leases = [store.claim_head(), store.claim_head()]
+    keys = [str(uuid4()), str(uuid4())]
+    for lease, key in zip(leases, keys, strict=True):
+        assert cancellations._advance(store, owner, lease.task_id, key, "accept").state == (
+            "processing"
+        )
+        store.set_start_evidence_visible(lease.claim_id, False)
+    before = history(database)
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("""CREATE TRIGGER refuse_all BEFORE UPDATE OF reconciliation_pending
+                      ON gpu_leases BEGIN SELECT RAISE(ROLLBACK, 'timeout write failed'); END""")
+    with pytest.raises(sqlite3.DatabaseError, match="timeout write failed"):
+        clock.advance_clock(HEARTBEAT_TIMEOUT)
+    assert history(database) == before
+    assert all(store.retention_unverified(lease.claim_id) for lease in leases)
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("DROP TRIGGER refuse_all")
+        db.execute("""CREATE TRIGGER refuse_a BEFORE UPDATE OF reconciliation_pending ON gpu_leases
+                      WHEN OLD.task_id=(SELECT task_id FROM tasks ORDER BY enqueue_seq LIMIT 1)
+                      BEGIN SELECT RAISE(ROLLBACK, 'A offline'); END""")
+    # If B's original decision runs, it can now cancel and leave a healthy card free.
+    store.set_start_evidence_visible(leases[1].claim_id, True)
+    return store, owner, leases, keys
+
+
+def assert_recovery_isolates_a(store, owner, leases, keys):
+    from labqueue.leases import ClaimBlocked
+    from labqueue.starts import StartBlocked
+
+    a, b = leases
+    before = history(store.path)
+    rounds = []
+    for _ in range(2):
+        assert cancellations.recover_cancellations(store)
+        rounds.append(history(store.path))
+    assert [s["cancellation_requests"][1][3] for s in rounds] == ["cancelled", "cancelled"]
+    first, second = rounds
+    assert first == second
+    assert store.retention_unverified(a.claim_id) and not store.retention_unverified(b.claim_id)
+    with pytest.raises(sqlite3.DatabaseError):
+        store.repair_retention()
+    assert first["tasks"][0] == before["tasks"][0]
+    assert first["tasks"][1][7] == "cancelled"
+    original_a, terminal_b = first["cancellation_requests"]
+    assert original_a == before["cancellation_requests"][0] and original_a[3] == "processing"
+    assert terminal_b[2] == keys[1] and terminal_b[5] == first["queue_state"][0][2]
+    assert first["gpu_leases"][0] == before["gpu_leases"][0]
+    assert first["gpu_leases"][1][:5] == before["gpu_leases"][1][:5]
+    assert first["gpu_leases"][1][5] == terminal_b[5]
+    assert first["simulated_start_events"] == []
+    assert store.confirm_start(owner, task_id=a.task_id, claim_id=a.claim_id, gpu_uuid=a.gpu_uuid
+                               ) == StartBlocked("execution_unverified")
+    assert store.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+    assert cancellations.cancel(store, owner, b.task_id, keys[1]).state == "cancelled"
+    assert history(store.path) == first
+    return terminal_b
+
+
+def finish_recovery_after_healing(store, owner, leases, keys, terminal_b):
+    a, b = leases
+    with closing(sqlite3.connect(store.path)) as db:
+        db.execute("DROP TRIGGER refuse_a")
+    store.set_start_evidence_visible(a.claim_id, True)
+    assert not cancellations.recover_cancellations(store)
+    resolved = history(store.path)
+    assert resolved["cancellation_requests"][0][2:4] == (keys[0], "cancelled")
+    assert resolved["cancellation_requests"][1] == terminal_b
+    assert [r[5] for r in resolved["gpu_leases"]] == [
+        r[5] for r in resolved["cancellation_requests"]
+    ]
+    assert resolved["simulated_start_events"] == []
+    assert resolved["tasks"][0][7] == resolved["tasks"][1][7] == "cancelled"
+    assert cancellations.cancel(store, owner, b.task_id, keys[1]).state == "cancelled"
+    assert history(store.path) == resolved
+
+
+def test_repair_of_b_commits_while_a_retention_write_fails(two_guarded_claims, monkeypatch):
+    store, owner, leases, keys = two_guarded_claims
+    before = history(store.path)
+    before_b_decision = []
+    advance = cancellations._advance
+
+    def observe(store, account, task, key, action):
+        if task == leases[1].task_id and key == keys[1] and action == "decide":
+            assert store.retention_unverified(leases[0].claim_id)
+            assert not store.retention_unverified(leases[1].claim_id)
+            before_b_decision.append(history(store.path))
+        return advance(store, account, task, key, action)
+
+    monkeypatch.setattr(cancellations, "_advance", observe)
+    terminal_b = assert_recovery_isolates_a(store, owner, leases, keys)
+    isolated, = before_b_decision
+    a, b = before["gpu_leases"]
+    assert isolated["gpu_leases"] == [a, (*b[:-1], 1)]
+    assert isolated["queue_state"][0][2] == before["queue_state"][0][2] + 1
+    for table in ("tasks", "cancellation_requests", "simulated_start_events"):
+        assert isolated[table] == before[table]
+    finish_recovery_after_healing(store, owner, leases, keys, terminal_b)
+
+
+def test_committed_b_verified_after_a_read_closes_connection_across_restart(
+    database, two_guarded_claims, monkeypatch
+):
+    _, owner, leases, keys = two_guarded_claims
+    a, b = leases
+
+    class AFirst(set):
+        def __iter__(self):
+            return iter(sorted(super().__iter__(), key=lambda key: key != a.claim_id))
+
+    attempts = []
+    open_read = SubmissionStore._connect_readonly
+
+    class SelectiveRead:
+        def __init__(self, db):
+            self.db = db
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            if sql.startswith("SELECT 1 FROM gpu_leases WHERE claim_id=? AND ("):
+                attempts.append((parameters[0], self))
+                if parameters == (a.claim_id,):
+                    self.db.close()
+                    raise sqlite3.OperationalError("A verification connection lost")
+            return self.db.execute(sql, parameters)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SubmissionStore, "_connect_readonly", lambda s: SelectiveRead(open_read(s)))
+        for _ in range(2):
+            restarted = SubmissionStore(database)
+            # Control iteration order only; startup registers both actual outstanding leases.
+            restarted._unverified_retention = AFirst()
+            attempts.clear()
+            clock = restarted.initialize()
+            assert clock.publish(clock.begin_collection(), {GPU_1: "idle", GPU_2: "idle"})
+            after_restart = history(database)
+            assert [r[-1] for r in after_restart["gpu_leases"]] == [0, 1]
+            assert [r[3] for r in after_restart["cancellation_requests"]] == ["processing"] * 2
+            assert restarted.retention_unverified(a.claim_id)
+            assert not restarted.retention_unverified(b.claim_id)
+            assert any(
+                earlier == a.claim_id and later == b.claim_id and first is not second
+                for (earlier, first), (later, second) in zip(attempts, attempts[1:], strict=False)
+            )
+        terminal_b = assert_recovery_isolates_a(restarted, owner, leases, keys)
+        fresh = SubmissionStore(database)
+        fresh.initialize()
+        assert fresh.retention_unverified(a.claim_id)
+        saved = history(database)
+        for _ in range(2):
+            assert cancellations.recover_cancellations(fresh)
+            assert cancellations.cancel(fresh, owner, b.task_id, keys[1]).state == "cancelled"
+        assert history(database) == saved
+    finish_recovery_after_healing(fresh, owner, leases, keys, terminal_b)
