@@ -3,7 +3,7 @@
 import json
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -32,6 +32,7 @@ from labqueue.leases import (
 from labqueue.observations import (
     SimulatedObservations,
     WaitingReason,
+    admitted_waiting_reason,
     initialize_observations,
     read_admission,
     read_admission_for_dispatch,
@@ -138,17 +139,20 @@ class SubmissionStore:
 
     @contextmanager
     def execution_writer(self) -> Iterator[sqlite3.Connection]:
+        with closing(self._connect()) as db, self._execution_transaction(db):
+            yield db
+
+    @contextmanager
+    def _execution_transaction(self, db: sqlite3.Connection) -> Iterator[None]:
         """SQLite 写权在先，实例锁在后。持锁区间内不重新申请数据库写权。"""
-        with closing(self._connect()) as db:
-            db.execute("BEGIN IMMEDIATE")
-            # SQLite 自动回滚或连接关闭也不会提前解除这把锁。
-            with self._execution_lock:
-                try:
-                    yield db
-                finally:
-                    # Verify only committed retention/closure, even on an ambiguous or lost COMMIT.
-                    if self._unverified_retention:
-                        self._verify_retention()
+        db.execute("BEGIN IMMEDIATE")
+        with self._execution_lock:
+            try:
+                yield
+            finally:
+                # Check committed retention even when the COMMIT reply was lost.
+                if self._unverified_retention:
+                    self._verify_retention()
 
     def _verify_retention(self) -> None:
         for claim_id in tuple(self._unverified_retention):
@@ -390,11 +394,32 @@ class SubmissionStore:
     def _confirm_start(
         self, executor: Account, task_id: str, claim_id: str, gpu_uuid: str
     ) -> StartResult:
-        with self.execution_writer() as db:
+        with ExitStack() as stack:
+            db = stack.enter_context(closing(self._connect()))
+            db.execute("BEGIN")
+            try:
+                observation = read_admission(db)
+            except sqlite3.Error:
+                # Final evidence checks can still recover an already committed receipt.
+                observation = None
+                db.close()
+                db = stack.enter_context(closing(self._connect()))
+            else:
+                db.execute("ROLLBACK")
+            initial_generation = None
+            if (
+                observation is not None and observation.deadline is not None
+                and observation.clock < observation.deadline
+                and gpu_uuid in observation.candidate_uuids
+            ):
+                initial_generation = observation.admission_generation
+            stack.enter_context(self._execution_transaction(db))
             if self.cancellation_storage_failed or self._unverified_retention:
                 return StartBlocked("execution_unverified")
             try:
-                result = decide_start(db, executor, task_id, claim_id, gpu_uuid, self.retain_claim)
+                result = decide_start(
+                    db, executor, task_id, claim_id, gpu_uuid, self.retain_claim, initial_generation
+                )
             except BaseException:
                 rollback_open_transaction(db)
                 raise
@@ -507,7 +532,8 @@ class SubmissionStore:
             version = db.execute(
                 "SELECT snapshot_version FROM queue_state WHERE id = 1"
             ).fetchone()[0]
-            reason = dispatch_options(db, read_admission(db)).waiting_reason
+            admission = read_admission(db)
+            reason = dispatch_options(db, admission).waiting_reason
             if task_id is None:
                 rows = db.execute(
                     f"""WITH ranked AS (
@@ -556,6 +582,7 @@ class SubmissionStore:
                     facts[key] = CancellationFact(
                         request_id=request_id, state=state, reason=cancel_reason
                     )
+            reasons = {"queued": reason, "admitted": admitted_waiting_reason(admission)}
             tasks = [
                 TaskView(
                     task_id=row["task_id"],
@@ -565,7 +592,7 @@ class SubmissionStore:
                     status=row["status"],
                     failure_reason="oom" if row["outcome"] == "oom" else None,
                     queue_position=row["queue_position"],
-                    waiting_reason=reason if row["status"] == "queued" else None,
+                    waiting_reason=reasons.get(row["status"]),
                     allocation_unresolved=(
                         row["status"] in ("running", "admitted") and row["start_fact"] is None
                     ),

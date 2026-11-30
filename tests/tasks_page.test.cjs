@@ -1216,5 +1216,61 @@ for (const detail of [true, false]) {
     assert.doesNotMatch(page.rows(), /原卡保留/);
     assert.ok(!page.button("取消任务"));
     if (!detail) assert.match(page.rows(), /其他排队任务/);
+
+    const read = page.refresh();
+    page.reply(1, snapshot(detail, "8", { status: "admitted", can_cancel: false,
+      queue_position: null, waiting_reason: "gpu_observation_expired", allocation_unresolved: true,
+      execution_fact: undefined, reconciliation_pending: undefined }));
+    await read;
+    assert.match(page.rows(), /当前 GPU 领取待核对/);
+    assert.doesNotMatch(page.rows(), /原卡保留|观测已过期/);
+    assert.ok(!page.button("取消任务"));
+  });
+}
+
+for (const detail of [false, true]) {
+  for (const [reason, label] of [["gpu_monitoring_failed", /监测失败/],
+    ["gpu_visibility_unknown", /占用状态待确认/], ["gpu_observation_expired", /观测已过期/]]) {
+    test(`观测阻断 ${detail ? "详情" : "列表"} ${reason}`, async () => {
+      const page = makePage(detail);
+      const admitted = { status: "admitted", queue_position: null, waiting_reason: reason,
+        can_cancel: true };
+      page.reply(0, snapshot(detail, "7", admitted));
+      await settle();
+      assert.match(page.rows(), label);
+      assert.match(page.rows(), /已获准/);
+      assert.match(page.rows(), /原卡保留/);
+      if (detail) assert.ok(!page.button("取消任务").disabled);
+      const read = page.refresh();
+      page.reply(1, snapshot(detail, "8", { ...admitted, execution_fact: "unknown",
+        reconciliation_pending: true, can_cancel: false }));
+      await read;
+      assert.match(page.rows(), /启动事实待核对/);
+      assert.doesNotMatch(page.rows(), label);
+      assert.ok(!page.button("取消任务"));
+    });
+  }
+}
+
+for (const detail of [false, true]) {
+  test(`跨页旧观测响应不能覆盖原因或重开取消 ${detail}`, async () => {
+    const shared = makeSharedVersionStore();
+    const peer = makePage(!detail, shared);
+    const page = makePage(detail, shared);
+    const current = { status: "admitted", queue_position: null, can_cancel: false,
+      waiting_reason: "gpu_observation_expired" };
+    peer.reply(0, snapshot(!detail, "8", current));
+    await settle();
+    page.reply(0, snapshot(detail, "8", current));
+    await settle();
+    for (const version of ["7", undefined]) {
+      const request = page.refresh();
+      page.reply(page.fetches.length - 1, snapshot(detail, version, { ...current,
+        waiting_reason: "gpu_monitoring_failed", can_cancel: true }));
+      await request;
+      assert.match(page.rows(), /观测已过期/);
+      assert.doesNotMatch(page.rows(), /监测失败/);
+      assert.ok(!page.button("取消任务"));
+    }
   });
 }

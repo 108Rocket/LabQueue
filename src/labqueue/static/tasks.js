@@ -85,6 +85,10 @@ function isTaskView(task) {
     return Number.isSafeInteger(task.queue_position) && task.queue_position > 0
       && typeof task.waiting_reason === "string" && Object.hasOwn(waitingReasons, task.waiting_reason);
   }
+  if (task.status === "admitted" && task.waiting_reason !== null) {
+    return task.queue_position === null && ["gpu_monitoring_failed", "gpu_observation_expired",
+      "gpu_visibility_unknown"].includes(task.waiting_reason);
+  }
   return task.queue_position === null && task.waiting_reason === null;
 }
 
@@ -194,9 +198,11 @@ function taskCard(task, outputId) {
     status.textContent = "运行中 · 已过取消截止点";
   }
   card.append(heading, status);
-  if (queued) {
+  const observationBlocked = task.status === "admitted" && task.waiting_reason !== null
+    && !task.allocation_unresolved && task.execution_fact !== "unknown" && !task.reconciliation_pending;
+  if (queued || observationBlocked) {
     const reason = document.createElement("p");
-    reason.textContent = waitingReasons[task.waiting_reason];
+    reason.textContent = waitingReasons[task.waiting_reason] + (observationBlocked ? " 原卡保留。" : "");
     card.append(reason);
   }
   const registration = document.createElement("p");
