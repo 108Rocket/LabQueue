@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from threading import Barrier
+from threading import Barrier, Event, current_thread
 from typing import Annotated
 from uuid import uuid4
 
@@ -1421,3 +1421,74 @@ def test_old_queue_migrates_without_using_legacy_occupancy(database, legacy_occu
             assert db.execute("SELECT * FROM simulated_gpu_observations").fetchall() == [
                 (0, "busy"), (1, "busy"),
             ]
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ("failed", "gpu_monitoring_failed"), ("missing", "gpu_monitoring_failed"),
+    ("deadline", "gpu_observation_expired"), ("unknown", "gpu_visibility_unknown"),
+])
+def test_blocked_observation_preserves_owner_tasks(client, database, monkeypatch, fault, reason):
+    headers = login(client)
+    first, second = [api_submit(client, headers)["task_id"] for _ in range(2)]
+    token = publish(client, {GPU_1: "idle", GPU_2: "idle"})
+    lease = client.app.state.claim_head()
+    paused, resume = Event(), Event()
+    transaction = SubmissionStore._execution_transaction
+
+    def pause_start(store, db):
+        if current_thread().name.startswith("pending-start"):
+            assert not db.in_transaction
+            paused.set()
+            assert resume.wait(10)
+        return transaction(store, db)
+
+    app = client.app.state
+    executor = submissions.Account("demo-a", "group-a")
+    request = dict(task_id=first, claim_id=lease.claim_id, gpu_uuid=lease.gpu_uuid)
+    with monkeypatch.context() as patch, ThreadPoolExecutor(1, "pending-start") as pool:
+        patch.setattr(SubmissionStore, "_execution_transaction", pause_start)
+        pending = pool.submit(app.confirm_start, executor, **request)
+        try:
+            assert paused.wait(10)
+            if fault == "deadline":
+                app.observations.advance_clock(token.deadline)
+            else:
+                publish(client, {"failed": None, "missing": {GPU_1: "idle"},
+                                 "unknown": {GPU_1: "idle", GPU_2: "unknown"}}[fault])
+            assert app.claim_head().reason == reason
+        finally:
+            resume.set()
+        assert pending.result(10).reason == "observation_blocked"
+    assert app.confirm_start(executor, **request).reason == "observation_blocked"
+    listing = client.get("/api/tasks", headers=headers).json()
+    for row, task_id, status in zip(listing["tasks"], (first, second), ("admitted", "queued"),
+                                    strict=True):
+        assert (row["task_id"], row["status"], row["waiting_reason"], row["can_cancel"]) == (
+            task_id, status, reason, True)
+        detail = client.get(f"/api/tasks/{task_id}", headers=headers).json()
+        assert detail == {"snapshot_version": listing["snapshot_version"], "task": row}
+    publish(client, {GPU_1: "idle", GPU_2: "idle"})
+    assert app.confirm_start(executor, **request).reason == "claim_invalidated"
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT claim_id,gpu_uuid,start_confirmed,released_version "
+                          "FROM gpu_leases").fetchall() == [(lease.claim_id, GPU_1, 0, None)]
+        assert db.execute("SELECT count(*) FROM simulated_start_events").fetchone() == (0,)
+
+
+def test_observation_reason_changes_behind_queue_cancellation_block(client, database, monkeypatch):
+    headers = login(client)
+    first, second = [api_submit(client, headers)["task_id"] for _ in range(2)]
+    publish(client, {GPU_1: "idle", GPU_2: "idle"})
+    assert client.app.state.claim_head().task_id == first
+    monkeypatch.setattr(client.app.state, "wake_recovery", lambda: None)
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("""CREATE TRIGGER refuse_cancel BEFORE UPDATE OF status ON tasks
+                      BEGIN SELECT RAISE(IGNORE); END""")
+    result = client.post(f"/api/tasks/{second}/cancellations/{uuid4()}", headers=headers)
+    assert result.status_code == 503
+    before = client.get("/api/tasks", headers=headers).json()
+    assert [row["waiting_reason"] for row in before["tasks"]] == [None, "gpu_visibility_unknown"]
+    publish(client, {GPU_1: "unknown", GPU_2: "idle"})
+    after = client.get("/api/tasks", headers=headers).json()
+    assert int(after["snapshot_version"]) > int(before["snapshot_version"])
+    assert [row["waiting_reason"] for row in after["tasks"]] == ["gpu_visibility_unknown"] * 2

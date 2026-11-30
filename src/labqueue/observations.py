@@ -99,6 +99,13 @@ def _advance_snapshot_version(db: sqlite3.Connection) -> None:
     db.execute("UPDATE queue_state SET snapshot_version = snapshot_version + 1 WHERE id = 1")
 
 
+def admitted_waiting_reason(state: AdmissionState) -> WaitingReason | None:
+    if state.waiting_reason in ("gpu_monitoring_failed", "gpu_observation_expired",
+                                "gpu_visibility_unknown"):
+        return state.waiting_reason
+    return None
+
+
 def _save(
     db: sqlite3.Connection,
     before: AdmissionState,
@@ -132,7 +139,10 @@ def _save(
     )
     if occupied_uuids:
         revoke_occupied_leases(db, occupied_uuids)
-    if affects_dispatch and old_reason != dispatch_options(db, after).waiting_reason:
+    if affects_dispatch and (
+        old_reason != dispatch_options(db, after).waiting_reason
+        or admitted_waiting_reason(before) != admitted_waiting_reason(after)
+    ):
         _advance_snapshot_version(db)
 
 

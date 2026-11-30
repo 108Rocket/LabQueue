@@ -59,6 +59,7 @@ def read_start(db: sqlite3.Connection, task_id: str) -> StartConfirmed | None:
 def decide_start(
     db: sqlite3.Connection, executor: Account, task_id: str, claim_id: str, gpu_uuid: str,
     retain: Callable[[sqlite3.Connection, str], None],
+    initial_generation: int | None,
 ) -> StartResult:
     """在调用方持有的写事务中裁决启动。"""
     current = db.execute("""
@@ -99,6 +100,7 @@ def decide_start(
         return StartBlocked("observation_blocked")
     if (
         current["admission_generation"] != admission.admission_generation
+        or (initial_generation is not None and initial_generation != admission.admission_generation)
         or current["startup_revoked"]
         or gpu_uuid not in admission.candidate_uuids
     ):

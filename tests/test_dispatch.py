@@ -22,6 +22,7 @@ from test_submissions import (
 from labqueue.app import create_app
 from labqueue.auth import Account
 from labqueue.leases import ClaimBlocked, ClaimCommitUnknown, ClaimedLease
+from labqueue.observations import read_admission
 from labqueue.results import EndBlocked, EndCommitUnknown, EndConfirmed, EndReport
 from labqueue.starts import StartBlocked, StartCommitUnknown, StartConfirmed
 from labqueue.submissions import SubmissionStore
@@ -446,9 +447,11 @@ def test_single_available_gpu_keeps_global_fifo_with_concurrent_claims(
                 raise
 
     def create_writer(connection_type):
-        db = sqlite3.connect(database, timeout=0, autocommit=True, factory=connection_type)
+        db = sqlite3.connect(database, timeout=10, autocommit=True, factory=connection_type)
         db.execute("PRAGMA synchronous = FULL")
         db.execute("PRAGMA foreign_keys = ON")
+        # Inject immediate contention only after connection setup completes.
+        db.execute("PRAGMA busy_timeout = 0")
         return db
 
     monkeypatch.setattr(first, "_connect", lambda: create_writer(PausedWriter))
@@ -1468,3 +1471,148 @@ def test_failed_legacy_claim_migration_rolls_back_table_and_rotation(
     with closing(sqlite3.connect(database)) as db:
         rows = db.execute("SELECT evidence_visible FROM simulated_claim_observations").fetchall()
         assert rows == [(1,)]
+
+
+@pytest.mark.parametrize("clock_first", [True, False])
+def test_start_deadline_commit_order(client, database, admitted_start, monkeypatch, clock_first):
+    from threading import local
+
+    headers, token, request = admitted_start
+    second = api_submit(client, headers)["task_id"]
+    executor = Account("demo-a", "group-a")
+    app = client.app.state
+    connect = sqlite3.connect
+    role = local()
+    paused, resume = Event(), Event()
+    attempting, acquired, publish_clock = Event(), Event(), Event()
+
+    observed = []
+
+    def observe_preflight(db):
+        value = read_admission(db)
+        if getattr(role, "name", None) == "start":
+            observed.append(value)
+        return value
+
+    class OrderedConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            actor = getattr(role, "name", None)
+            if actor == "clock" and sql == "BEGIN IMMEDIATE":
+                # Trace from inside SQLite when it executes the clock writer's BEGIN.
+                self.set_trace_callback(lambda statement: attempting.set()
+                                        if statement == "BEGIN IMMEDIATE" else None)
+                result = super().execute(sql, parameters)
+                self.set_trace_callback(None)
+                acquired.set()
+                assert publish_clock.wait(10)
+                return result
+            at_boundary = (sql == "BEGIN IMMEDIATE" if clock_first
+                           else sql.lstrip().startswith("UPDATE queue_state"))
+            if actor == "start" and at_boundary:
+                assert self.in_transaction != clock_first
+                paused.set()
+                assert resume.wait(10)
+            return super().execute(sql, parameters)
+
+    def start():
+        role.name = "start"
+        return app.confirm_start(executor, **request)
+
+    def expire():
+        role.name = "clock"
+        app.observations.advance_clock(token.deadline)
+
+    before = start_state(database)
+    initial, _ = committed_admission(database)
+    with monkeypatch.context() as patch, ThreadPoolExecutor(2) as pool:
+        patch.setattr("labqueue.submissions.read_admission", observe_preflight)
+        patch.setattr(sqlite3, "connect", lambda *a, **kw: connect(
+            *a, **(kw | {"timeout": 30, "factory": OrderedConnection})))
+        pending = pool.submit(start)
+        try:
+            assert paused.wait(10)
+            assert observed == [initial]
+            assert initial.clock < initial.deadline
+            assert request["gpu_uuid"] in initial.candidate_uuids
+            clock = pool.submit(expire)
+            assert attempting.wait(10)
+            assert start_state(database) == before
+            assert committed_admission(database)[0] == initial
+            if clock_first:
+                assert acquired.wait(10)
+                publish_clock.set()
+                clock.result(10)
+                assert start_state(database)[:3] == before[:3]
+            else:
+                assert not acquired.is_set()
+                resume.set()
+                receipt = pending.result(10)
+                assert isinstance(receipt, StartConfirmed)
+                assert acquired.wait(10)
+                assert committed_admission(database)[0] == initial
+                leases, events, tasks, _ = start_state(database)
+                assert len(leases) == len(events) == 1
+                assert tasks == [(request["task_id"], "running"), (second, "queued")]
+                publish_clock.set()
+                clock.result(10)
+            resume.set()
+            result = pending.result(10)
+        finally:
+            resume.set()
+            publish_clock.set()
+    expired, _ = committed_admission(database)
+    assert expired.clock == token.deadline
+    assert expired.admission_generation > initial.admission_generation
+    after = start_state(database)
+    assert app.claim_head() == ClaimBlocked("gpu_observation_expired")
+    assert app.confirm_start(executor, **request) == result
+    assert start_state(database) == after
+    with closing(connect(database)) as db:
+        assert db.execute("SELECT claim_id,gpu_uuid,start_confirmed,released_version "
+                          "FROM gpu_leases").fetchall() == [
+            (request["claim_id"], request["gpu_uuid"], int(not clock_first), None)]
+    if clock_first:
+        assert result == StartBlocked("observation_blocked")
+        assert after[:3] == before[:3]
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        assert app.confirm_start(executor, **request) == StartBlocked("claim_invalidated")
+    else:
+        assert len(after[1]) == 1
+        detail = client.get(f"/api/tasks/{request['task_id']}", headers=headers).json()["task"]
+        assert (detail["status"], detail["waiting_reason"], detail["can_cancel"]) == (
+            "running", None, False)
+
+
+@pytest.mark.parametrize("fact", ["unknown", "started", "not_started"])
+def test_preflight_read_failure_preserves_execution_facts(
+    client, database, admitted_start, monkeypatch, fact
+):
+    _, _, request = admitted_start
+    app = client.app.state
+    executor = Account("demo-a", "group-a")
+    if fact == "started":
+        receipt = app.confirm_start(executor, **request)
+        assert isinstance(receipt, StartConfirmed)
+    elif fact == "unknown":
+        app.set_start_evidence_visible(request["claim_id"], False)
+
+    def unavailable(db):
+        if fact == "started":
+            db.close()
+        else:
+            db.execute("ROLLBACK")
+        raise sqlite3.OperationalError("unavailable preflight")
+
+    monkeypatch.setattr("labqueue.submissions.read_admission", unavailable)
+    result = app.confirm_start(executor, **request)
+    if fact == "started":
+        assert result == receipt
+    elif fact == "not_started":
+        assert isinstance(result, StartConfirmed)
+        assert app.confirm_start(executor, **request) == result
+    else:
+        assert result == StartBlocked("execution_unverified")
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("SELECT claim_id,gpu_uuid,reconciliation_pending,released_version "
+                              "FROM gpu_leases").fetchall() == [
+                (request["claim_id"], request["gpu_uuid"], 1, None)]
