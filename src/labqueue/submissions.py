@@ -24,10 +24,12 @@ from labqueue.leases import (
     ClaimCommitUnknown,
     ClaimedLease,
     ClaimResult,
+    RequeueCommitUnknown,
     dispatch_options,
     initialize_leases,
     read_claim,
     record_claim,
+    requeue_claim,
 )
 from labqueue.observations import (
     SimulatedObservations,
@@ -379,6 +381,48 @@ class SubmissionStore:
             if committed is not None and committed == result:
                 return committed
         raise ClaimCommitUnknown(claim_id) from commit_error
+
+    def recover_claim(self, *, task_id: str, claim_id: str, gpu_uuid: str) -> int | None:
+        """Return the new requeue version, or None if this exact claim cannot be requeued."""
+        try:
+            return self._recover_claim(task_id, claim_id, gpu_uuid)
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
+                raise
+            return self._recover_claim(task_id, claim_id, gpu_uuid)
+
+    def _recover_claim(self, task_id: str, claim_id: str, gpu_uuid: str) -> int | None:
+        with self.execution_writer() as db:
+            if self.cancellation_storage_failed or claim_id in self._unverified_retention:
+                return None
+            generation = read_admission(db).admission_generation
+            version = requeue_claim(db, task_id, claim_id, gpu_uuid, generation)
+            if version is None:
+                return None
+            try:
+                db.execute("COMMIT")
+            except sqlite3.Error as error:
+                if rollback_open_transaction(db):
+                    raise
+                db.close()
+                # Check the immutable release receipt under the execution lock, even if
+                # the simulator will subsequently claim the same GPU for the same task.
+                try:
+                    with closing(self._connect_readonly()) as observer:
+                        outcome = observer.execute("""
+                            SELECT l.released_version, r.released_version, f.start_fact
+                            FROM gpu_leases l JOIN lease_start_facts f USING (claim_id)
+                            LEFT JOIN verified_requeues r USING (claim_id)
+                            WHERE l.task_id=? AND l.claim_id=? AND l.gpu_uuid=?
+                        """, (task_id, claim_id, gpu_uuid)).fetchone()
+                except (sqlite3.Error, OSError):
+                    outcome = None
+                if outcome == (None, None, "not_started"):
+                    raise sqlite3.OperationalError("已核实回队事务未提交") from error
+                if outcome is None or outcome[:2] != (version, version):
+                    self._unverified_retention.add(claim_id)
+                    raise RequeueCommitUnknown("无法证实原领取已回队") from error
+            return version
 
     def confirm_start(
         self, executor: Account, *, task_id: str, claim_id: str, gpu_uuid: str

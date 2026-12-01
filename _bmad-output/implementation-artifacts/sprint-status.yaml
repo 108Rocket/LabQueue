@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-22-2026 10:31
-last_updated: 2026-11-30
+last_updated: 2026-12-01
 project: LabQueue
 project_key: NOKEY
 tracking_system: file-system
@@ -56,7 +56,7 @@ development_status:
 
   epic-4: in-progress
   4-1-按提交顺序裁决观测到期与启动: done
-  4-2-核实未启动后原序回队-阻止后到任务越过: backlog
+  4-2-核实未启动后原序回队-阻止后到任务越过: review
   4-3-旧领取在原租约保留和重新领取后都不可重放: backlog
   4-4-待核对记录写入失败后保持准入关闭: backlog
   4-5-取消抢先提交后-迟到的恢复不能使任务回队: backlog

@@ -53,7 +53,7 @@ function makeSharedVersionStore() {
   };
 }
 
-function makePage(detail, shared = makeSharedVersionStore(), scope = "test-session") {
+function makePage(detail, shared = makeSharedVersionStore(), scope = "test-session", id = taskId) {
   const makeElement = (tag) => {
     const handlers = new Map();
     return {
@@ -70,7 +70,7 @@ function makePage(detail, shared = makeSharedVersionStore(), scope = "test-sessi
     "tasks-feedback", "task-results"].map((id) => [id, makeElement(id)]));
   elements.get("session").dataset.csrf = "test-csrf-token";
   elements.get("tasks-page").dataset.snapshotScope = scope;
-  if (detail) elements.get("tasks-page").dataset.taskId = taskId;
+  if (detail) elements.get("tasks-page").dataset.taskId = id;
   const pageWindow = makeElement("window");
   pageWindow.confirm = () => true;
   pageWindow.location = { reload() {} };
@@ -140,6 +140,56 @@ function makePage(detail, shared = makeSharedVersionStore(), scope = "test-sessi
     feedback: () => textOf(elements.get("tasks-feedback")),
   };
 }
+
+test("回队提交更新两页的实际队位和取消入口，并挡住本页及跨页的旧响应", async () => {
+  const { execFileSync } = require("node:child_process");
+  const python = join(__dirname, "..", ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const responses = JSON.parse(execFileSync(python, [join(__dirname, "requeue_snapshots.py")], { encoding: "utf8" }));
+  const row = responses.latest.detail.task;
+  assert.equal(row.queue_position, 2);
+  assert.equal(row.can_cancel, true);
+  assert.equal(row.waiting_reason, "gpu_monitoring_failed");
+  assert.equal(row.status, "queued");
+  function verify(page, detail) {
+    assert.match(page.rows(), /排队中 · 全局队位 2/);
+    assert.ok(page.rows().includes(`入队序号 ${row.enqueue_seq} ·`));
+    assert.match(page.rows(), /模拟 GPU 监测失败，暂停派发/);
+    if (detail) assert.ok(page.button("取消任务") && !page.button("取消任务").disabled);
+    else assert.ok(page.links().some(link => !link.hidden && link.textContent === "前往详情取消"
+      && link.href === `/tasks/${row.task_id}`));
+  }
+  for (const detail of [false, true]) {
+    const shared = makeSharedVersionStore();
+    const current = makePage(detail, shared, "test-session", row.task_id);
+    const opposite = makePage(!detail, shared, "test-session", row.task_id);
+    const here = detail ? "detail" : "list";
+    const there = detail ? "list" : "detail";
+    const pendingHere = current.refresh();
+    const pendingThere = opposite.refresh();
+    const latest = current.refresh();
+    current.reply(2, responses.latest[here]);
+    await latest;
+    verify(current, detail);
+    // Only the other page has seen the recovery version.
+    opposite.reply(0, responses.admitted[there]);
+    await settle();
+    assert.equal(opposite.rows(), "");
+    verify(current, detail);
+    const latestThere = opposite.refresh();
+    opposite.reply(2, responses.latest[there]);
+    await latestThere;
+    verify(opposite, !detail);
+    for (const [page, index, response, wait] of [
+      [current, 0, responses.admitted[here]], [current, 1, responses.pending[here], pendingHere],
+      [opposite, 1, responses.pending[there], pendingThere],
+    ]) {
+      page.reply(index, response);
+      await (wait ?? settle());
+      verify(current, detail);
+      verify(opposite, !detail);
+    }
+  }
+});
 
 for (const detail of [false, true]) {
   const view = detail ? "详情" : "列表";
@@ -814,6 +864,7 @@ test(`${status} 跨页核对未知、主动封存、完整快照恢复入口，�
     await refresh;
     assert.match(page.rows(), /正在处理/);
     assert.equal(page.button("取消任务"), undefined);
+    assert.ok(!page.links().some(link => !link.hidden && link.textContent === "前往详情取消"));
     assert.equal(JSON.parse(shared.values.get("labqueue.cancel-requests.test-session"))[taskId], nextId);
   }
 });
@@ -839,6 +890,7 @@ test("取消回执提高共享版本下限，列表和详情仅从完整快照�
   await late;
   assert.match(list.rows(), /全局队位 2/);
   assert.match(list.feedback(), /上次确认/);
+  assert.ok(!list.links().some(link => !link.hidden && link.textContent === "前往详情取消"));
   const done = { status: "cancelled", queue_position: null, waiting_reason: null,
     can_cancel: false, cancellation };
   detail.reply(2, snapshot(true, "4", done));

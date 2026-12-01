@@ -61,7 +61,13 @@ def initialize_cancellations(db: sqlite3.Connection) -> None:
 
 BASE_CANCEL_ELIGIBLE_SQL = """
     ((t.status = 'queued'
-      AND NOT EXISTS (SELECT 1 FROM gpu_leases WHERE task_id = t.task_id))
+      AND NOT EXISTS (
+          SELECT 1 FROM gpu_leases l WHERE l.task_id=t.task_id AND
+              (l.released_version IS NULL OR l.startup_revoked<>1 OR l.start_confirmed<>0
+               OR l.reconciliation_pending<>0 OR l.execution_evidence<>'not_started'
+               OR EXISTS (SELECT 1 FROM simulated_start_events e WHERE e.claim_id=l.claim_id)
+               OR NOT EXISTS (SELECT 1 FROM verified_requeues r WHERE r.claim_id=l.claim_id
+                              AND r.released_version=l.released_version))))
      OR (t.status = 'admitted' AND EXISTS (
         SELECT 1 FROM lease_start_facts l WHERE l.task_id = t.task_id
           AND l.released_version IS NULL AND l.start_fact='not_started')))
