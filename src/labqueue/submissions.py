@@ -233,7 +233,8 @@ class SubmissionStore:
         due = db.execute(
             "SELECT l.claim_id FROM gpu_leases l LEFT JOIN simulated_claim_observations o "
             "USING (claim_id) WHERE released_version IS NULL AND "
-            "(acquired_at IS NULL OR (? - acquired_at < ? AND ? - acquired_at >= ?) "
+            "(acquired_at IS NULL OR (? - coalesce(last_heartbeat_at, acquired_at) < ? "
+            "AND ? - coalesce(last_heartbeat_at, acquired_at) >= ?) "
             "OR ? - acquired_at >= ?)",
             (previous, HEARTBEAT_TIMEOUT, clock, HEARTBEAT_TIMEOUT, clock, LEASE_TIMEOUT),
         ).fetchall()
@@ -518,6 +519,53 @@ class SubmissionStore:
                         self._unverified_retention.add(claim_id)
                 raise StartCommitUnknown("无法证实模拟启动已提交") from error
             return result
+
+    def report_heartbeat(
+        self, executor: Account, *, task_id: str, claim_id: str, gpu_uuid: str
+    ) -> bool:
+        """由受信模拟执行方刷新已证实运行的当前领取，时间取自同一写事务。"""
+        with ExitStack() as stack:
+            try:
+                db = stack.enter_context(self.execution_writer())
+            except sqlite3.OperationalError as error:
+                if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
+                    raise
+                db = stack.enter_context(self.execution_writer())
+            if claim_id in self._unverified_retention:
+                return False
+            current = db.execute("""
+                SELECT last_heartbeat_at FROM gpu_leases JOIN tasks USING (task_id)
+                JOIN simulated_claim_observations USING (claim_id)
+                WHERE task_id=? AND claim_id=? AND gpu_uuid=? AND owner_id=?
+                  AND status='running' AND released_version IS NULL AND reconciliation_pending=0
+                """, (task_id, claim_id, gpu_uuid, executor.owner_id)).fetchone()
+            if current is None or start_fact(db, claim_id) != "started":
+                return False
+            clock = read_admission(db).clock
+            if current[0] == clock:
+                return True  # This claim already has a durable heartbeat at this tick.
+            if db.execute("UPDATE simulated_claim_observations SET last_heartbeat_at=? "
+                          "WHERE claim_id=?", (clock, claim_id)).rowcount != 1:
+                raise sqlite3.IntegrityError("无法记录当前领取心跳")
+            try:
+                db.execute("COMMIT")
+            except sqlite3.Error as error:
+                if rollback_open_transaction(db):
+                    raise
+                db.close()
+                try:
+                    with closing(self._connect_readonly()) as observer:
+                        recorded = observer.execute(
+                            "SELECT last_heartbeat_at FROM simulated_claim_observations "
+                            "WHERE claim_id=?", (claim_id,),
+                        ).fetchone()
+                except (sqlite3.Error, OSError) as read_error:
+                    raise CommitUncertain("无法核实模拟心跳") from read_error
+                if recorded is not None and recorded[0] == current[0]:
+                    raise sqlite3.OperationalError("已核实心跳事务未提交") from error
+                if recorded is None or recorded[0] != clock:
+                    raise CommitUncertain("无法证实模拟心跳已提交") from error
+            return True
 
     def report_end(self, executor: Account, report: EndReport) -> EndConfirmed | EndBlocked:
         """由受信任的本地模拟执行方报告结束证据。"""

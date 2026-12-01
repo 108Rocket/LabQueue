@@ -112,6 +112,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         app.state.claim_head = store.claim_head
         app.state.recover_claim = store.recover_claim
         app.state.report_end = store.report_end
+        app.state.report_heartbeat = store.report_heartbeat
         app.state.confirm_start = store.confirm_start
         app.state.set_start_evidence_visible = store.set_start_evidence_visible
         app.state.repair_retention = store.repair_retention
