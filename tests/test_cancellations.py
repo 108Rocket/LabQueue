@@ -23,7 +23,7 @@ def database(tmp_path, monkeypatch):
     return tmp_path / "private" / "cancel.sqlite3"
 
 
-def history(path):
+def history(path, *, include_admission=False):
     tables = (
         "tasks",
         "queue_state",
@@ -35,6 +35,8 @@ def history(path):
         "cancellation_recovery_blocks",
         "simulated_claim_observations",
     )
+    if include_admission:
+        tables += ("gpu_admission_state",)
     with closing(sqlite3.connect(path)) as observer:
         observer.execute("BEGIN")
         return {t: observer.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall() for t in tables}
@@ -1620,6 +1622,58 @@ def test_repair_of_b_commits_while_a_retention_write_fails(two_guarded_claims, m
     for table in ("tasks", "cancellation_requests", "simulated_start_events"):
         assert isolated[table] == before[table]
     finish_recovery_after_healing(store, owner, leases, keys, terminal_b)
+
+
+def test_failed_retention_closing_only_b_keeps_free_gpu_blocked(two_guarded_claims):
+    from labqueue.leases import ClaimBlocked
+    from labqueue.observations import read_admission
+    from labqueue.start_facts import start_fact
+    from labqueue.starts import StartBlocked
+
+    store, owner, (a, b), keys = two_guarded_claims
+    before = history(store.path, include_admission=True)
+    original_a, original_b = before["gpu_leases"]
+    assert original_a[-1] == original_b[-1] == 0
+    assert [row[3] for row in before["cancellation_requests"]] == ["processing", "processing"]
+    # Close B under its original owner and request while both retention writes remain unverified.
+    result = cancellations._advance(store, owner, b.task_id, keys[1], "decide")
+    assert result.state == "cancelled"
+    closed = history(store.path, include_admission=True)
+    version = before["queue_state"][0][2] + 1
+    assert closed["cancellation_requests"] == [
+        before["cancellation_requests"][0], (owner.owner_id, b.task_id, keys[1], "cancelled",
+                                            before["cancellation_requests"][1][4], version, None)]
+    assert closed["gpu_leases"] == [original_a, (*original_b[:5], version, 1, *original_b[7:])]
+    task_a, task_b, waiting = before["tasks"]
+    assert closed == before | {
+        "cancellation_requests": closed["cancellation_requests"],
+        "gpu_leases": closed["gpu_leases"],
+        "tasks": [task_a, (*task_b[:7], "cancelled", *task_b[8:]), waiting],
+        "queue_state": [(*before["queue_state"][0][:2], version)],
+    }
+    assert waiting[7] == "queued"
+    store.set_start_evidence_visible(a.claim_id, True)
+    visible = history(store.path, include_admission=True)
+    obs_a, obs_b = closed["simulated_claim_observations"]
+    assert visible == closed | {
+        "simulated_claim_observations": [(*obs_a[:2], 1, obs_a[3]), obs_b],
+        "queue_state": [(*before["queue_state"][0][:2], version + 1)],
+    }
+    with closing(sqlite3.connect(store.path)) as observer:
+        observer.execute("BEGIN")
+        admission = read_admission(observer)
+        assert admission.candidate_uuids == (GPU_1, GPU_2)
+        assert admission.clock < admission.deadline
+        assert admission.admission_generation == a.admission_generation
+        assert start_fact(observer, a.claim_id) == "not_started"
+    with pytest.raises(sqlite3.DatabaseError):
+        store.repair_retention()
+    assert history(store.path, include_admission=True) == visible
+    assert store.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+    assert history(store.path, include_admission=True) == visible
+    assert store.confirm_start(owner, task_id=a.task_id, claim_id=a.claim_id, gpu_uuid=a.gpu_uuid
+                               ) == StartBlocked("execution_unverified")
+    assert history(store.path, include_admission=True) == visible
 
 
 def test_committed_b_verified_after_a_read_closes_connection_across_restart(

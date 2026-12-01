@@ -1,3 +1,5 @@
+import multiprocessing
+import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
@@ -77,14 +79,14 @@ def start_state(database):
     return leases, events, tasks, version
 
 
-def recovery_state(database, *, named_leases=False):
+def recovery_state(database, *, named_leases=False, retention=False):
     """Independent committed snapshot, including the FIFO keys and release receipts."""
     with closing(sqlite3.connect(database)) as db:
         db.execute("BEGIN")
         leases = db.execute("SELECT * FROM gpu_leases ORDER BY acquired_version")
         if named_leases:
             leases.row_factory = sqlite3.Row
-        return {
+        state = {
             "tasks": db.execute("SELECT task_id, status, enqueue_seq FROM tasks "
                                 "ORDER BY enqueue_seq").fetchall(),
             "leases": [dict(row) for row in leases] if named_leases else leases.fetchall(),
@@ -98,10 +100,214 @@ def recovery_state(database, *, named_leases=False):
             "enqueue_seq": db.execute("SELECT enqueue_seq FROM queue_state").fetchone()[0],
             "version": db.execute("SELECT snapshot_version FROM queue_state").fetchone()[0],
         }
+        if retention:
+            state["submission_details"] = db.execute(
+                "SELECT task_id, owner_id, group_id, submission_key, name, command, memory_gib, "
+                "queued_at FROM tasks ORDER BY enqueue_seq").fetchall()
+            state["facts"] = db.execute(
+                "SELECT claim_id, task_id, start_fact FROM lease_start_facts ORDER BY claim_id"
+            ).fetchall()
+            state["cancellations"] = db.execute(
+                "SELECT * FROM cancellation_requests ORDER BY rowid").fetchall()
+            state["blocks"] = db.execute(
+                "SELECT * FROM cancellation_recovery_blocks ORDER BY rowid").fetchall()
+        return state
 
 
 def replay_state(database):
     return recovery_state(database, named_leases=True)
+
+
+def retention_state(database):
+    return recovery_state(database, named_leases=True, retention=True)
+
+
+@contextmanager
+def interrupt_retention(store, monkeypatch, claim_id, *, fault="close", locked=None, unlocked=None):
+    """Pause this claim's real retention write on either side of losing SQLite write ownership."""
+    if fault == "rollback":
+        with closing(sqlite3.connect(store.path)) as db:
+            # SQLite trigger DDL forbids bind variables. Let SQLite quote the bound ID.
+            literal, = db.execute("SELECT quote(?)", (claim_id,)).fetchone()
+            db.execute(f"""CREATE TRIGGER interrupt_retention
+                           BEFORE UPDATE OF reconciliation_pending ON gpu_leases
+                           WHEN OLD.claim_id={literal} AND NEW.reconciliation_pending=1
+                           BEGIN SELECT RAISE(ROLLBACK, 'retention rollback'); END""")
+    connect = store._connect
+
+    class Connection:
+        def __init__(self):
+            self.db = connect()
+            self.marked = False
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            if (parameters == (claim_id,) and
+                    "UPDATE gpu_leases SET reconciliation_pending=1" in sql):
+                assert self.db.in_transaction
+                self.marked = True
+                if fault == "rollback":
+                    if locked:
+                        locked()
+                    try:
+                        return self.db.execute(sql, parameters)
+                    except sqlite3.IntegrityError:
+                        assert not self.db.in_transaction
+                        if unlocked:
+                            unlocked()
+                        raise
+            if self.marked and sql == "COMMIT" and fault == "close":
+                assert self.db.execute("SELECT reconciliation_pending FROM gpu_leases "
+                                       "WHERE claim_id=?", (claim_id,)).fetchone()[0] == 1
+                if locked:
+                    locked()
+                self.db.close()
+                if unlocked:
+                    unlocked()
+                raise sqlite3.OperationalError("closed before retention commit")
+            return self.db.execute(sql, parameters)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "_connect", Connection)
+            yield
+    finally:
+        if fault == "rollback":
+            with closing(sqlite3.connect(store.path)) as db:
+                db.execute("DROP TRIGGER interrupt_retention")
+
+
+def prepare_retention(client):
+    sim = client.app.state
+    headers = login(client)
+    a, b = [api_submit(client, headers)["task_id"] for _ in range(2)]
+    publish(client, {GPU_1: "idle", GPU_2: "idle"})
+    lease = sim.claim_head()
+    assert (lease.task_id, lease.gpu_uuid) == (a, GPU_1)
+    old = dict(task_id=a, claim_id=lease.claim_id, gpu_uuid=GPU_1)
+    sim.set_start_evidence_visible(lease.claim_id, False)
+    return headers, old, b
+
+
+@pytest.mark.parametrize("close_with", ["repair", "cancel"])
+def test_failed_retention_recovery_paths(client, database, monkeypatch, close_with):
+    sim = client.app.state
+    headers, old, b = prepare_retention(client)
+    a, claim = old["task_id"], old["claim_id"]
+    owner = Account("demo-a", "group-a")
+    before = retention_state(database)
+    lease, = before["leases"]
+    assert before["tasks"] == [(a, "admitted", 1), (b, "queued", 2)]
+    assert before["facts"] == [(claim, a, "unknown")]
+    assert before["starts"] == [] and lease["released_version"] is None
+    assert lease["start_confirmed"] == lease["startup_revoked"] == 0
+    assert lease["reconciliation_pending"] == 0
+    assert lease["admission_generation"] == before["admission"].admission_generation
+    assert before["admission"].candidate_uuids == (GPU_1, GPU_2)
+    assert before["admission"].clock < before["admission"].deadline
+    with interrupt_retention(sim.confirm_start.__self__, monkeypatch, claim):
+        with pytest.raises(StartCommitUnknown):
+            sim.confirm_start(owner, **old)
+    assert retention_state(database) == before
+    sim.set_start_evidence_visible(claim, True)
+    _, acquired, visible, heartbeat = before["observations"][0]
+    assert visible == 0
+    restored = before | {
+        "version": before["version"] + 1, "facts": [(claim, a, "not_started")],
+        "observations": [(claim, acquired, 1, heartbeat)],
+    }
+    assert retention_state(database) == restored
+    assert sim.confirm_start(owner, **old) == StartBlocked("execution_unverified")
+    assert retention_state(database) == restored
+    assert sim.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+    assert retention_state(database) == restored
+
+    if close_with == "cancel":
+        key = str(uuid4())
+        receipt = client.post(f"/api/tasks/{a}/cancellations/{key}", headers=headers).json()
+        version = int(receipt["snapshot_version"])
+        assert receipt["state"] == "cancelled" and version == restored["version"] + 2
+        closed = restored | {
+            "version": version, "tasks": [(a, "cancelled", 1), (b, "queued", 2)],
+            "leases": [lease | {"released_version": version, "startup_revoked": 1}],
+            "facts": [(claim, a, "unknown")],
+            "cancellations": [(owner.owner_id, a, key, "cancelled", version - 1, version, None)],
+        }
+        assert retention_state(database) == closed
+        assert sim.confirm_start(owner, **old) == StartBlocked("claim_mismatch")
+        assert retention_state(database) == closed
+        fresh = sim.claim_head()
+        assert fresh.task_id == b
+        handed_off = retention_state(database)
+        assert handed_off["leases"][0] == closed["leases"][0]
+        assert handed_off["leases"][1]["claim_id"] == fresh.claim_id
+        assert handed_off["tasks"] == [(a, "cancelled", 1), (b, "admitted", 2)]
+        assert handed_off["starts"] == [] and handed_off["cancellations"] == closed["cancellations"]
+        return
+
+    sim.repair_retention()
+    repaired = restored | {
+        "leases": [lease | {"reconciliation_pending": 1}], "version": restored["version"] + 1,
+    }
+    assert retention_state(database) == repaired
+    assert sim.confirm_start(owner, **old) == StartBlocked("reconciliation_pending")
+    assert retention_state(database) == repaired
+    version = repaired["version"] + 1
+    assert sim.recover_claim(**old) == version
+    closed = repaired | {
+        "tasks": [(a, "queued", 1), (b, "queued", 2)], "version": version,
+        "leases": [lease | {"released_version": version, "startup_revoked": 1}],
+        "requeues": [(claim, version)], "facts": [(claim, a, "unknown")],
+    }
+    assert retention_state(database) == closed
+    assert sim.recover_claim(**old) is None and retention_state(database) == closed
+    fresh = sim.claim_head()
+    assert fresh.task_id == a and fresh.claim_id != claim
+    result = sim.confirm_start(owner, task_id=a, claim_id=fresh.claim_id, gpu_uuid=fresh.gpu_uuid)
+    assert isinstance(result, StartConfirmed) and result.claim_id == fresh.claim_id
+    final = retention_state(database)
+    assert final["leases"][0] == closed["leases"][0] and final["requeues"] == [(claim, version)]
+    current = final["leases"][1]
+    assert (current["claim_id"], current["start_confirmed"]) == (fresh.claim_id, 1)
+    assert final["tasks"] == [(a, "running", 1), (b, "queued", 2)]
+    assert [(row[0], row[1]) for row in final["starts"]] == [(a, fresh.claim_id)]
+
+
+def test_failed_retention_blocks_other_eligible_start(client, database, monkeypatch):
+    sim = client.app.state
+    store = sim.confirm_start.__self__
+    owner = Account("demo-a", "group-a")
+    _, a, task_b = prepare_retention(client)
+    lease_b = sim.claim_head()
+    assert (lease_b.task_id, lease_b.gpu_uuid) == (task_b, GPU_2)
+    b = dict(task_id=task_b, claim_id=lease_b.claim_id, gpu_uuid=GPU_2)
+    before = retention_state(database)
+    assert before["tasks"] == [(a["task_id"], "admitted", 1), (task_b, "admitted", 2)]
+    assert (lease_b.claim_id, task_b, "not_started") in before["facts"]
+    assert before["starts"] == before["blocks"] == before["cancellations"] == []
+    current = before["leases"][1]
+    assert current["claim_id"] == lease_b.claim_id and current["released_version"] is None
+    assert current["start_confirmed"] == current["reconciliation_pending"] == 0
+    assert current["startup_revoked"] == 0
+    admission = before["admission"]
+    assert current["admission_generation"] == admission.admission_generation
+    assert admission.candidate_uuids == (GPU_1, GPU_2) and admission.clock < admission.deadline
+    with interrupt_retention(store, monkeypatch, a["claim_id"]), pytest.raises(StartCommitUnknown):
+        sim.confirm_start(owner, **a)
+    assert store.retention_unverified(a["claim_id"])
+    assert not store.retention_unverified(lease_b.claim_id)
+    assert retention_state(database) == before
+    assert sim.confirm_start(owner, **b) == StartBlocked("execution_unverified")
+    assert retention_state(database) == before
+    sim.repair_retention()
+    assert isinstance(sim.confirm_start(owner, **b), StartConfirmed)
+    after = retention_state(database)
+    assert after["leases"][0] == before["leases"][0] | {"reconciliation_pending": 1}
+    assert after["leases"][1] == current | {"start_confirmed": 1, "execution_evidence": "started"}
+    assert after["tasks"] == [(a["task_id"], "admitted", 1), (task_b, "running", 2)]
+    assert [(row[0], row[1]) for row in after["starts"]] == [(task_b, lease_b.claim_id)]
 
 
 def assert_old_claim_rejected(sim, database, owner, old):
@@ -115,6 +321,219 @@ def assert_old_claim_rejected(sim, database, owner, old):
     assert replay_state(database) == before
     assert sim.recover_claim(**old) is None
     assert replay_state(database) == before
+
+
+@pytest.mark.parametrize("fault", ["close", "rollback"])
+@pytest.mark.parametrize("first", ["start", "claim"])
+def test_retention_failure_writer_order(client, database, monkeypatch, fault, first):
+    sim = client.app.state
+    _, old, _ = prepare_retention(client)
+    owner = Account("demo-a", "group-a")
+    store = sim.confirm_start.__self__
+    before = retention_state(database)
+    # Each real entry must get SQLITE_BUSY while the original transaction is still open.
+    # Its built-in retry then uses a fresh connection. Events select the first successful BEGIN.
+    actions = ("start", "claim")
+    busy = {action: Event() for action in actions}
+    retry = {action: Event() for action in actions}
+    acquired = {action: Event() for action in actions}
+    inspect_done = {action: Event() for action in actions}
+    locked, release, unlocked, propagate = (Event() for _ in range(4))
+    caller = local()
+    trace = []
+
+    def pause_while_locked():
+        locked.set()
+        assert release.wait(10)
+
+    def pause_after_unlock():
+        unlocked.set()
+        assert propagate.wait(10)
+
+    connect = store._connect
+
+    class ContenderConnection:
+        def __init__(self):
+            self.db = connect()
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            action = getattr(caller, "action", None)
+            if action is None or sql != "BEGIN IMMEDIATE":
+                return self.db.execute(sql, parameters)
+            if not busy[action].is_set():
+                self.db.execute("PRAGMA busy_timeout=0")
+                trace.append((action, "attempt"))
+                try:
+                    return self.db.execute(sql, parameters)
+                except sqlite3.OperationalError as error:
+                    assert error.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                    trace.append((action, "busy"))
+                    busy[action].set()
+                    raise
+            assert retry[action].wait(10)
+            cursor = self.db.execute(sql, parameters)
+            assert self.db.in_transaction
+            trace.append((action, "acquired"))
+            acquired[action].set()
+            assert inspect_done[action].wait(10)
+            return cursor
+
+    def compete(action):
+        caller.action = action
+        result = sim.confirm_start(owner, **old) if action == "start" else sim.claim_head()
+        trace.append((action, "returned"))
+        return result
+
+    second = "claim" if first == "start" else "start"
+    expected = {"claim": ClaimBlocked("gpu_visibility_unknown"),
+                "start": StartBlocked("execution_unverified")}
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=3) as pool:
+        patch.setattr(store, "_connect", ContenderConnection)
+        with interrupt_retention(store, patch, old["claim_id"], fault=fault,
+                                 locked=pause_while_locked, unlocked=pause_after_unlock):
+            failing = pool.submit(sim.confirm_start, owner, **old)
+            try:
+                assert locked.wait(10)
+                rivals = {action: pool.submit(compete, action) for action in actions}
+                assert all(event.wait(10) for event in busy.values())
+                assert retention_state(database) == before
+                release.set()
+                assert unlocked.wait(10)
+                retry[first].set()
+                assert acquired[first].wait(10)
+                assert not failing.done() and not rivals[first].done()
+                assert retention_state(database) == before
+                inspect_done[first].set()
+                propagate.set()
+                expected_fault = StartCommitUnknown if fault == "close" else sqlite3.IntegrityError
+                with pytest.raises(expected_fault):
+                    failing.result(10)
+                assert rivals[first].result(10) == expected[first]
+                assert retention_state(database) == before
+                retry[second].set()
+                assert acquired[second].wait(10)
+                assert retention_state(database) == before
+                inspect_done[second].set()
+                assert rivals[second].result(10) == expected[second]
+                assert retention_state(database) == before
+            finally:
+                release.set()
+                propagate.set()
+                for event in (*retry.values(), *inspect_done.values()):
+                    event.set()
+    assert [action for action, stage in trace if stage == "acquired"] == [first, second]
+    for action in actions:
+        assert [stage for who, stage in trace if who == action] == [
+            "attempt", "busy", "acquired", "returned"]
+    assert retention_state(database) == before
+
+
+def retention_app_process(database, channel, old=None):
+    """One app per spawned interpreter. Each acknowledgement follows the parent's DB read."""
+    def checkpoint(stage, data=None):
+        channel.send((stage, os.getpid(), data))
+        assert channel.poll(20) and channel.recv() == stage
+
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        sim = client.app.state
+        owner = Account("demo-a", "group-a")
+        if old is None:
+            _, old, _ = prepare_retention(client)
+            checkpoint("masked", old)
+
+            def crash_at_failed_commit():
+                checkpoint("closed_before_commit")
+                os._exit(44)  # The application never gets the error or runs shutdown or repair.
+
+            with interrupt_retention(sim.confirm_start.__self__, pytest.MonkeyPatch(),
+                                     old["claim_id"], unlocked=crash_at_failed_commit):
+                sim.confirm_start(owner, **old)
+            raise AssertionError("old worker missed the failed retention commit")
+        checkpoint("rotated_before_sample")
+        sim.set_start_evidence_visible(old["claim_id"], True)
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        checkpoint("sample_and_evidence")
+        checkpoint("replayed", sim.confirm_start(owner, **old))
+
+
+@contextmanager
+def spawned_retention_app(database, old=None):
+    ctx = multiprocessing.get_context("spawn")
+    parent, child = ctx.Pipe()
+    process = ctx.Process(target=retention_app_process, args=(database, child, old))
+    process.start()
+    child.close()
+
+    def receive(expected):
+        assert parent.poll(20), (expected, process.exitcode)
+        stage, pid, data = parent.recv()
+        assert (stage, pid) == (expected, process.pid)
+        return data
+
+    try:
+        yield process, receive, parent.send
+    finally:
+        parent.close()
+        process.join(10)
+        if process.is_alive():
+            process.terminate()
+            process.join(10)
+
+
+def test_retention_failure_across_process_exit(database):
+    with spawned_retention_app(database) as (old_process, receive, resume):
+        old = receive("masked")
+        before = retention_state(database)
+        resume("masked")
+        receive("closed_before_commit")
+        assert retention_state(database) == before
+        resume("closed_before_commit")
+    assert old_process.exitcode == 44
+    assert retention_state(database) == before
+    claim, a = old["claim_id"], old["task_id"]
+    lease, = before["leases"]
+    assert before["facts"] == [(claim, a, "unknown")] and before["starts"] == []
+    assert lease["reconciliation_pending"] == lease["start_confirmed"] == 0
+    assert lease["released_version"] is None
+    generation = lease["admission_generation"]
+    with spawned_retention_app(database, old) as (new_process, receive, resume):
+        receive("rotated_before_sample")
+        assert os.getpid() not in (old_process.pid, new_process.pid)
+        rotated = retention_state(database)
+        admission = rotated["admission"]
+        assert generation == before["admission"].admission_generation
+        assert admission.admission_generation > generation
+        assert admission.deadline is None and admission.candidate_uuids == ()
+        assert admission.published_sequence == 0
+        assert rotated == before | {
+            "admission": admission, "version": before["version"] + 2,
+            "leases": [lease | {"reconciliation_pending": 1}],
+        }
+        resume("rotated_before_sample")
+        receive("sample_and_evidence")
+        ready = retention_state(database)
+        sample = ready["admission"]
+        assert sample.candidate_uuids == (GPU_1, GPU_2) and sample.clock < sample.deadline
+        assert ready["leases"][0]["admission_generation"] == generation
+        assert generation < sample.admission_generation == admission.admission_generation
+        assert ready == rotated | {
+            "admission": sample, "version": rotated["version"] + 2,
+            "facts": [(claim, a, "not_started")],
+            "observations": [(claim, lease_clock, 1, heartbeat)
+                             for _, lease_clock, _, heartbeat in rotated["observations"]],
+        }
+        resume("sample_and_evidence")
+        assert receive("replayed") == StartBlocked("reconciliation_pending")
+        assert retention_state(database) == ready
+        resume("replayed")
+    assert new_process.exitcode == 0
+    assert retention_state(database) == ready
+    print(f"observer={os.getpid()} old={old_process.pid} masked,closed_before_commit exit=44; "
+          f"new={new_process.pid} rotated_before_sample,sample_and_evidence,replayed exit=0; "
+          f"admission={generation}->{sample.admission_generation}")
 
 
 @pytest.mark.parametrize("target", [GPU_2, GPU_1], ids=["other-gpu", "same-gpu"])
