@@ -64,7 +64,7 @@ function makePage(detail, shared = makeSharedVersionStore(), scope = "test-sessi
         this.children = children;
       },
       contains(node) { return this === node || this.children.some((child) => child.contains(node)); },
-      focus() { document.activeElement = this; },
+      focus() { document.activeElement = this; document.focusCalls.push(this); },
       get disabled() { return this._disabled ?? false; },
       set disabled(value) {
         if (value && document.activeElement === this) document.activeElement = document.body;
@@ -88,13 +88,21 @@ function makePage(detail, shared = makeSharedVersionStore(), scope = "test-sessi
   shared.tabs.add(pageWindow);
   const fetches = [];
   const document = makeElement("document");
+  function findId(node, id) {
+    if (node.id === id) return node;
+    for (const child of node.children) {
+      const found = findId(child, id);
+      if (found) return found;
+    }
+  }
   Object.assign(document, {
-    getElementById: (id) => elements.get(id) || null,
+    getElementById: (id) => elements.get(id) || findId(elements.get("task-results"), id) || null,
     createElement: makeElement,
     createDocumentFragment: () => makeElement("fragment"),
     visibilityState: "visible",
     body: makeElement("body"),
     hasFocus: () => true,
+    focusCalls: [],
   });
   document.activeElement = document.body;
   Object.defineProperty(document, "cookie", { get: () => shared.cookie });
@@ -941,11 +949,61 @@ test("取消等待期间已移焦、转到其他标签页或退出时，更新�
       shared.cookie = "";
       page.fire("storage", { key: "labqueue.session-change" });
     }
+    const focusCalls = page.document.focusCalls.length;
     page.reply(2, snapshot(true, "3", { status: "cancelled", queue_position: null,
       waiting_reason: null, cancellation }));
     await command;
+    assert.equal(page.document.focusCalls.length, focusCalls);
     assert.equal(page.document.activeElement, destination === "refresh" ? refresh : page.document.body);
     if (destination === "logout") assert.equal(page.rows(), "");
+  }
+});
+
+test("确认后等待跨页锁期间换焦或离开标签页，禁用按钮不抢焦点", async () => {
+  for (const destination of ["refresh", "other-tab", "logout"]) {
+    const shared = makeSharedVersionStore();
+    const page = makePage(true, shared);
+    page.reply(0, snapshot(true, "2", { can_cancel: true }));
+    await settle();
+    let release;
+    const locked = shared.locks.request(versionKey, () => new Promise(resolve => { release = resolve; }));
+    await settle();
+    const button = page.button("取消任务");
+    button.focus();
+    const command = button.fire("click");
+    assert.equal(page.fetches.length, 1);
+    if (destination === "refresh") page.document.getElementById("refresh-tasks").focus();
+    if (destination === "other-tab") page.document.hasFocus = () => false;
+    if (destination === "logout") {
+      shared.cookie = "";
+      page.fire("storage", { key: "labqueue.session-change" });
+    }
+    const focusCalls = page.document.focusCalls.length;
+    release();
+    await locked;
+    await settle();
+    if (destination === "logout") assert.equal(page.fetches.length, 1);
+    else page.fetches[1].interrupt();
+    await command;
+    assert.equal(page.document.focusCalls.length, focusCalls);
+  }
+});
+
+test("只读详情刷新保留同一操作的焦点，操作消失时移到任务状态", async () => {
+  for (const control of ["cancel-task", "read-private-output"]) {
+    const page = makePage(true);
+    const output_id = "58d3dc13-67b6-427b-81fb-524090a6f733";
+    page.reply(0, { ...snapshot(true, "2", { can_cancel: true }), output_id });
+    await settle();
+    const refresh = page.refresh();
+    page.document.getElementById(control).focus();
+    page.reply(1, { ...snapshot(true, "3", { can_cancel: true, queue_position: 1 }), output_id });
+    await refresh;
+    assert.equal(page.document.activeElement, page.document.getElementById(control));
+    const updated = page.refresh();
+    page.reply(2, { ...snapshot(true, "4", { can_cancel: false }), output_id });
+    await updated;
+    assert.equal(page.document.activeElement.id, control === "cancel-task" ? "detail-task-status" : control);
   }
 });
 
