@@ -24,8 +24,9 @@ from labqueue.auth import Account
 from labqueue.leases import ClaimBlocked, ClaimCommitUnknown, ClaimedLease, RequeueCommitUnknown
 from labqueue.observations import read_admission
 from labqueue.results import EndBlocked, EndCommitUnknown, EndConfirmed, EndReport
+from labqueue.start_facts import HEARTBEAT_TIMEOUT, LEASE_TIMEOUT
 from labqueue.starts import StartBlocked, StartCommitUnknown, StartConfirmed
-from labqueue.submissions import SubmissionStore
+from labqueue.submissions import CommitUncertain, SubmissionStore
 
 
 @pytest.fixture
@@ -76,19 +77,492 @@ def start_state(database):
     return leases, events, tasks, version
 
 
-def recovery_state(database):
+def recovery_state(database, *, named_leases=False):
     """Independent committed snapshot, including the FIFO keys and release receipts."""
     with closing(sqlite3.connect(database)) as db:
         db.execute("BEGIN")
+        leases = db.execute("SELECT * FROM gpu_leases ORDER BY acquired_version")
+        if named_leases:
+            leases.row_factory = sqlite3.Row
         return {
             "tasks": db.execute("SELECT task_id, status, enqueue_seq FROM tasks "
                                 "ORDER BY enqueue_seq").fetchall(),
-            "leases": db.execute("SELECT * FROM gpu_leases ORDER BY acquired_version").fetchall(),
+            "leases": [dict(row) for row in leases] if named_leases else leases.fetchall(),
             "starts": db.execute("SELECT * FROM simulated_start_events").fetchall(),
             "requeues": db.execute("SELECT * FROM verified_requeues").fetchall(),
-            "generation": read_admission(db).admission_generation,
+            "results": db.execute("SELECT * FROM simulated_results ORDER BY task_id").fetchall(),
+            "observations": db.execute("SELECT claim_id, acquired_at, evidence_visible, "
+                                       "last_heartbeat_at FROM simulated_claim_observations "
+                                       "ORDER BY rowid").fetchall(),
+            "admission": read_admission(db),
+            "enqueue_seq": db.execute("SELECT enqueue_seq FROM queue_state").fetchone()[0],
             "version": db.execute("SELECT snapshot_version FROM queue_state").fetchone()[0],
         }
+
+
+def replay_state(database):
+    return recovery_state(database, named_leases=True)
+
+
+def assert_old_claim_rejected(sim, database, owner, old):
+    before = replay_state(database)
+    assert sim.confirm_start(owner, **old) == StartBlocked("claim_mismatch")
+    assert replay_state(database) == before
+    assert not sim.report_heartbeat(owner, **old)
+    assert replay_state(database) == before
+    ended = EndReport(**old, outcome="completed", execution_ended=True, gpu_use_ended=True)
+    assert isinstance(sim.report_end(owner, ended), EndBlocked)
+    assert replay_state(database) == before
+    assert sim.recover_claim(**old) is None
+    assert replay_state(database) == before
+
+
+@pytest.mark.parametrize("target", [GPU_2, GPU_1], ids=["other-gpu", "same-gpu"])
+def test_revoked_claim_replays_before_and_after_reclaim(
+    client, database, admitted_start, monkeypatch, target
+):
+    headers, initial_sample, old = admitted_start
+    owner = Account("demo-a", "group-a")
+    a, b = old["task_id"], api_submit(client, headers)["task_id"]
+    sim = client.app.state
+    occupied = sim.observations.begin_collection()
+    before = replay_state(database)
+    original, = before["leases"]
+    assert original["released_version"] is None and original["startup_revoked"] == 0
+    assert original["start_confirmed"] == original["reconciliation_pending"] == 0
+    assert original["execution_evidence"] == "not_started"
+    assert before["admission"].candidate_uuids == (GPU_1, GPU_2)
+    assert before["admission"].published_sequence == initial_sample.sequence
+    assert original["admission_generation"] == before["admission"].admission_generation
+
+    # Pause the real commands immediately before their respective SQLite statements.
+    barriers = {name: (Event(), Event()) for name in ("start", "publication", "recovery")}
+    actor = local()
+    connect = sqlite3.connect
+
+    class PausedConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            role = getattr(actor, "role", None)
+            boundary = {"start": "BEGIN IMMEDIATE", "publication": "COMMIT",
+                        "recovery": "BEGIN IMMEDIATE"}.get(role)
+            if sql == boundary:
+                assert self.in_transaction == (role == "publication")
+                paused, resume = barriers[role]
+                paused.set()
+                assert resume.wait(10)
+            return super().execute(sql, parameters)
+
+    def run(role, command, *args, **kwargs):
+        actor.role = role
+        try:
+            return command(*args, **kwargs)
+        finally:
+            actor.role = None
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(3) as pool:
+        patch.setattr(sqlite3, "connect", lambda *args, **kwargs: connect(
+            *args, **kwargs, factory=PausedConnection))
+        delayed_start = pool.submit(run, "start", sim.confirm_start, owner, **old)
+        try:
+            assert barriers["start"][0].wait(10)
+            publication = pool.submit(run, "publication", sim.observations.publish, occupied,
+                                      {GPU_1: "busy", GPU_2: "idle"})
+            assert barriers["publication"][0].wait(10)
+            assert replay_state(database) == before
+            barriers["publication"][1].set()
+            assert publication.result(10)
+            revoked = replay_state(database)
+            retained = original | {"startup_revoked": 1}
+            attempt = revoked["admission"].publication_attempt_id
+            assert attempt and attempt != before["admission"].publication_attempt_id
+            assert revoked == before | {
+                "leases": [retained], "version": before["version"] + 1,
+                "admission": replace(before["admission"], published_sequence=occupied.sequence,
+                                     candidate_uuids=(GPU_2,), publication_attempt_id=attempt),
+            }
+            recovering = pool.submit(run, "recovery", sim.recover_claim, **old)
+            assert barriers["recovery"][0].wait(10)
+            restored = publish(client, {GPU_1: "idle", GPU_2: "idle"})
+            idle = replay_state(database)
+            next_attempt = idle["admission"].publication_attempt_id
+            assert next_attempt and next_attempt != attempt
+            assert idle == revoked | {
+                "admission": replace(revoked["admission"], issued_sequence=restored.sequence,
+                                     published_sequence=restored.sequence,
+                                     candidate_uuids=(GPU_1, GPU_2),
+                                     publication_attempt_id=next_attempt),
+            }
+            barriers["start"][1].set()
+            assert delayed_start.result(10) == StartBlocked("claim_invalidated")
+            assert replay_state(database) == idle
+            assert sim.confirm_start(owner, **old) == StartBlocked("claim_invalidated")
+            assert replay_state(database) == idle
+            barriers["recovery"][1].set()
+            released_version = recovering.result(10)
+        finally:
+            for _, resume in barriers.values():
+                resume.set()
+
+    assert released_version == idle["version"] + 1
+    released = retained | {"released_version": released_version}
+    assert replay_state(database) == idle | {
+        "leases": [released], "tasks": [(a, "queued", 1), (b, "queued", 2)],
+        "requeues": [(old["claim_id"], released_version)], "version": released_version,
+    }
+    publish(client, {gpu: "idle" if gpu == target else "busy" for gpu in (GPU_1, GPU_2)})
+    assert replay_state(database)["admission"].candidate_uuids == (target,)
+    lease = sim.claim_head()
+    assert isinstance(lease, ClaimedLease)
+    assert (lease.task_id, lease.gpu_uuid) == (a, target) and lease.claim_id != old["claim_id"]
+    fresh = dict(task_id=a, claim_id=lease.claim_id, gpu_uuid=target)
+    reclaimed = replay_state(database)
+    assert reclaimed["tasks"] == [(a, "admitted", 1), (b, "queued", 2)]
+    new_lease = original | {"claim_id": lease.claim_id, "gpu_uuid": target,
+                            "acquired_version": lease.acquired_version}
+    assert reclaimed["leases"] == [released, new_lease]
+    assert reclaimed["starts"] == reclaimed["results"] == []
+    assert not sim.report_heartbeat(owner, **fresh)
+    assert replay_state(database) == reclaimed
+    assert_old_claim_rejected(sim, database, owner, old)
+
+    receipt = sim.confirm_start(owner, **fresh)
+    assert isinstance(receipt, StartConfirmed)
+    running = replay_state(database)
+    assert running["tasks"] == [(a, "running", 1), (b, "queued", 2)]
+    assert running["starts"] == [(a, lease.claim_id, target, owner.owner_id,
+                                  receipt.started_at, running["version"])]
+    assert running["leases"] == [released, new_lease | {"start_confirmed": 1,
+                                                        "execution_evidence": "started"}]
+    assert running["requeues"] == [(old["claim_id"], released_version)]
+    assert running["results"] == []
+    sim.observations.advance_clock(3)
+    before_heartbeat = replay_state(database)
+    for identity, request in (
+        (Account("demo-b", "group-a"), fresh), (owner, fresh | {"task_id": b}),
+        (owner, fresh | {"claim_id": old["claim_id"]}),
+        (owner, fresh | {"gpu_uuid": GPU_2 if target == GPU_1 else GPU_1}),
+    ):
+        assert not sim.report_heartbeat(identity, **request)
+        assert replay_state(database) == before_heartbeat
+    assert sim.report_heartbeat(owner, **fresh)
+    assert replay_state(database) == before_heartbeat | {"observations": [
+        (old["claim_id"], 0, 1, None), (lease.claim_id, 0, 1, 3),
+    ]}
+    sim.observations.advance_clock(4)
+    assert_old_claim_rejected(sim, database, owner, old)
+    before_replay = replay_state(database)
+    assert sim.confirm_start(owner, **fresh) == receipt
+    assert replay_state(database) == before_replay
+
+
+@pytest.mark.parametrize("cutoff", ["heartbeat", "lease"])
+def test_heartbeat_reconciles_at_first_deadline(client, database, admitted_start, cutoff):
+    _, _, request = admitted_start
+    sim = client.app.state
+    owner = Account("demo-a", "group-a")
+    assert isinstance(sim.confirm_start(owner, **request), StartConfirmed)
+    sim.observations.advance_clock(4)
+    assert sim.report_heartbeat(owner, **request)
+    deadline = 4 + HEARTBEAT_TIMEOUT
+    if cutoff == "lease":
+        sim.observations.advance_clock(HEARTBEAT_TIMEOUT + 2)
+        assert sim.report_heartbeat(owner, **request)
+        deadline = LEASE_TIMEOUT
+    sim.set_start_evidence_visible(request["claim_id"], False)
+    hidden = replay_state(database)
+    assert not sim.report_heartbeat(owner, **request)
+    assert replay_state(database) == hidden
+    checkpoints = [deadline - 1, deadline]
+    if cutoff == "heartbeat":
+        checkpoints.insert(0, HEARTBEAT_TIMEOUT)
+    for clock in checkpoints:
+        sim.observations.advance_clock(clock)
+        retained, = replay_state(database)["leases"]
+        assert retained["released_version"] is None
+        assert retained["reconciliation_pending"] == int(clock == deadline)
+    sim.set_start_evidence_visible(request["claim_id"], True)
+    pending = replay_state(database)
+    assert not sim.report_heartbeat(owner, **request)
+    assert replay_state(database) == pending
+
+
+@pytest.mark.parametrize("fault", [
+    "committed", "open_rollback", "closed_rollback", "unreadable", "fresh_after_unknown",
+])
+def test_heartbeat_commit_outcome(client, database, admitted_start, monkeypatch, fault):
+    _, _, request = admitted_start
+    owner = Account("demo-a", "group-a")
+    sim = client.app.state
+    store = sim.report_heartbeat.__self__
+    assert isinstance(sim.confirm_start(owner, **request), StartConfirmed)
+    sim.observations.advance_clock(2)
+    assert sim.report_heartbeat(owner, **request)
+    sim.observations.advance_clock(4)
+    before = replay_state(database)
+    committed = fault not in ("open_rollback", "closed_rollback")
+    unreadable = fault in ("unreadable", "fresh_after_unknown")
+    connect, read = store._connect, store._connect_readonly
+    attempts, readbacks = [], []
+
+    class LostHeartbeatReply:
+        def __init__(self):
+            self.db = connect()
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            if sql != "COMMIT":
+                return self.db.execute(sql, parameters)
+            attempts.append(sql)
+            if committed:
+                self.db.execute(sql)
+            if fault != "open_rollback":
+                self.db.close()
+            raise sqlite3.OperationalError("lost heartbeat reply")
+
+    def readback():
+        readbacks.append(True)
+        if unreadable:
+            raise sqlite3.OperationalError("read unavailable")
+        return read()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect", LostHeartbeatReply)
+        patch.setattr(store, "_connect_readonly", readback)
+        if fault == "committed":
+            assert sim.report_heartbeat(owner, **request)
+        elif fault == "open_rollback":
+            with pytest.raises(sqlite3.OperationalError, match="lost heartbeat reply"):
+                sim.report_heartbeat(owner, **request)
+        elif fault == "closed_rollback":
+            with pytest.raises(sqlite3.OperationalError, match="已核实心跳事务未提交"):
+                sim.report_heartbeat(owner, **request)
+        else:
+            with pytest.raises(CommitUncertain):
+                sim.report_heartbeat(owner, **request)
+    assert len(attempts) == 1 and len(readbacks) == int(fault != "open_rollback")
+    heartbeat = 4 if committed else 2
+    assert replay_state(database) == before | {"observations": [
+        (request["claim_id"], 0, 1, heartbeat),
+    ]}
+    if fault == "fresh_after_unknown":
+        sim.observations.advance_clock(5)
+        assert sim.report_heartbeat(owner, **request)
+        heartbeat = 5
+    sim.set_start_evidence_visible(request["claim_id"], False)
+    deadline = heartbeat + HEARTBEAT_TIMEOUT
+    for clock in (deadline - 1, deadline):
+        sim.observations.advance_clock(clock)
+        current = replay_state(database)
+        assert current["observations"] == [(request["claim_id"], 0, 0, heartbeat)]
+        assert current["leases"][0]["reconciliation_pending"] == int(clock == deadline)
+
+
+@pytest.mark.parametrize("first", ["heartbeat", "clock"])
+def test_heartbeat_clock_writer_order(client, database, admitted_start, monkeypatch, first):
+    _, _, request = admitted_start
+    owner = Account("demo-a", "group-a")
+    sim = client.app.state
+    assert isinstance(sim.confirm_start(owner, **request), StartConfirmed)
+    cutoff = HEARTBEAT_TIMEOUT
+    sim.observations.advance_clock(cutoff - 1)
+    before = replay_state(database)
+    second = "clock" if first == "heartbeat" else "heartbeat"
+    at_commit = {role: Event() for role in (first, second)}
+    resume = {role: Event() for role in (first, second)}
+    contending = Event()
+    actor = local()
+    connect = sqlite3.connect
+
+    class ContendingWriter(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            role = getattr(actor, "role", None)
+            if role == second and sql == "BEGIN IMMEDIATE":
+                self.set_trace_callback(lambda statement: contending.set()
+                                        if statement == "BEGIN IMMEDIATE" else None)
+            if role in at_commit and sql == "COMMIT":
+                at_commit[role].set()
+                assert resume[role].wait(10)
+            return super().execute(sql, parameters)
+
+    def run(role):
+        actor.role = role
+        if role == "heartbeat":
+            assert sim.report_heartbeat(owner, **request)
+        else:
+            sim.observations.advance_clock(cutoff)
+
+    heartbeat = cutoff - 1 if first == "heartbeat" else cutoff
+    recorded = [(request["claim_id"], 0, 1, heartbeat)]
+    advanced = replace(before["admission"], clock=cutoff)
+    with monkeypatch.context() as patch, ThreadPoolExecutor(2) as pool:
+        patch.setattr(sqlite3, "connect", lambda *a, **kw: connect(
+            *a, **(kw | {"factory": ContendingWriter, "timeout": 30})))
+        leader = pool.submit(run, first)
+        try:
+            assert at_commit[first].wait(10)
+            follower = pool.submit(run, second)
+            assert contending.wait(10)
+            assert replay_state(database) == before
+            resume[first].set()
+            leader.result(10)
+            assert at_commit[second].wait(10)
+            intermediate = {"observations": recorded} if first == "heartbeat" else {
+                "admission": advanced}
+            assert replay_state(database) == before | intermediate
+            resume[second].set()
+            follower.result(10)
+        finally:
+            for event in resume.values():
+                event.set()
+    assert replay_state(database) == before | {"admission": advanced, "observations": recorded}
+    sim.set_start_evidence_visible(request["claim_id"], False)
+    deadline = heartbeat + HEARTBEAT_TIMEOUT
+    for clock in (deadline - 1, deadline):
+        sim.observations.advance_clock(clock)
+        current = replay_state(database)
+        assert current["observations"] == [(request["claim_id"], 0, 0, heartbeat)]
+        assert current["leases"][0]["reconciliation_pending"] == int(clock == deadline)
+
+
+@pytest.mark.parametrize("damage", ["missing_observation", "contradictory_event"])
+def test_heartbeat_requires_matching_running_evidence(
+    client, database, admitted_start, monkeypatch, damage
+):
+    headers, _, request = admitted_start
+    other = api_submit(client, headers)["task_id"]
+    owner = Account("demo-a", "group-a")
+    sim = client.app.state
+    assert isinstance(sim.confirm_start(owner, **request), StartConfirmed)
+    sim.observations.advance_clock(1)
+    with closing(sqlite3.connect(database)) as db, db:
+        if damage == "missing_observation":
+            db.execute("DELETE FROM simulated_claim_observations WHERE claim_id=?",
+                       (request["claim_id"],))
+        else:
+            db.execute("""INSERT INTO simulated_start_events
+                          SELECT ?, claim_id, gpu_uuid, execution_owner_id, started_at,
+                                 snapshot_version FROM simulated_start_events""", (other,))
+    before = replay_state(database)
+    assert before["leases"][0]["reconciliation_pending"] == 0
+    store = sim.report_heartbeat.__self__
+    connect = store._connect
+    statements = []
+
+    def traced_writer():
+        db = connect()
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(store, "_connect", traced_writer)
+    assert not sim.report_heartbeat(owner, **request)
+    assert not any(sql.lstrip().upper().startswith(("UPDATE", "INSERT", "DELETE", "REPLACE"))
+                   for sql in statements)
+    assert replay_state(database) == before
+
+
+@pytest.mark.parametrize("evidence", ["old_receipt_only", "current_receipt", "terminal_result"])
+def test_heartbeat_after_requeue_checks_current_evidence(
+    client, database, admitted_start, evidence
+):
+    from test_cancellations import history as business_history
+
+    _, _, old = admitted_start
+    sim = client.app.state
+    owner = Account("demo-a", "group-a")
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    released = sim.recover_claim(**old)
+    assert released is not None
+    publish(client, {GPU_1: "idle", GPU_2: "busy"})
+    lease = sim.claim_head()
+    assert isinstance(lease, ClaimedLease)
+    assert (lease.task_id, lease.gpu_uuid) == (old["task_id"], GPU_1)
+    assert lease.claim_id != old["claim_id"]
+    current = dict(task_id=lease.task_id, claim_id=lease.claim_id, gpu_uuid=lease.gpu_uuid)
+    started = sim.confirm_start(owner, **current)
+    assert isinstance(started, StartConfirmed)
+    sim.observations.advance_clock(2)
+    assert sim.report_heartbeat(owner, **current)
+
+    with closing(sqlite3.connect(database, autocommit=True)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        receipts = db.execute("SELECT claim_id, released_version FROM verified_requeues").fetchall()
+        assert receipts == [(old["claim_id"], released)]
+        if evidence == "current_receipt":
+            db.execute("INSERT INTO verified_requeues (claim_id, released_version) VALUES (?, ?)",
+                       (lease.claim_id, started.snapshot_version))
+        elif evidence == "terminal_result":
+            db.execute("INSERT INTO simulated_results (task_id, outcome) VALUES (?, 'completed')",
+                       (lease.task_id,))
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+    # Even an acknowledgement at the already-recorded tick requires current eligibility.
+    same_tick = business_history(database)
+    accepted_at_two = sim.report_heartbeat(owner, **current)
+    assert business_history(database) == same_tick
+    sim.observations.advance_clock(4)
+    before = business_history(database)
+    accepted_at_four = sim.report_heartbeat(owner, **current)
+    after = business_history(database)
+
+    sim.set_start_evidence_visible(lease.claim_id, False)
+    pending = []
+    for tick in (11, 12, 13, 14):
+        sim.observations.advance_clock(tick)
+        retained = replay_state(database)["leases"][-1]
+        assert retained["claim_id"] == lease.claim_id and retained["released_version"] is None
+        pending.append(retained["reconciliation_pending"])
+
+    valid = evidence == "old_receipt_only"
+    assert (accepted_at_two, accepted_at_four, pending) == (
+        valid, valid, [0, 0, 0, 1] if valid else [0, 1, 1, 1])
+    observations = [(old["claim_id"], 0, 1, None), (lease.claim_id, 0, 1, 2)]
+    assert before["simulated_claim_observations"] == observations
+    if valid:
+        assert after == before | {"simulated_claim_observations": [
+            observations[0], (lease.claim_id, 0, 1, 4)]}
+    else:
+        assert after == before
+
+
+def test_existing_claim_observations_upgrade_preserves_missing_evidence(database):
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        headers = login(client)
+        for _ in range(2):
+            api_submit(client, headers)
+        sim = client.app.state
+        sim.observations.advance_clock(6)
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        kept, missing = sim.claim_head(), sim.claim_head()
+        request = dict(task_id=kept.task_id, claim_id=kept.claim_id, gpu_uuid=kept.gpu_uuid)
+        owner = Account("demo-a", "group-a")
+        publish(client, {GPU_1: "busy", GPU_2: "idle"})
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        assert sim.confirm_start(owner, **request) == StartBlocked("claim_invalidated")
+        sim.set_start_evidence_visible(kept.claim_id, False)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("ALTER TABLE simulated_claim_observations DROP COLUMN last_heartbeat_at")
+        db.execute("DELETE FROM simulated_claim_observations WHERE claim_id=?", (missing.claim_id,))
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        sim = client.app.state
+        before = replay_state(database)
+        assert before["observations"] == [(kept.claim_id, 6, 0, None)]
+        for lease in (kept, missing):
+            assert not sim.report_heartbeat(owner, task_id=lease.task_id, claim_id=lease.claim_id,
+                                            gpu_uuid=lease.gpu_uuid)
+            assert replay_state(database) == before
+        sim.set_start_evidence_visible(kept.claim_id, True)
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        restored = replay_state(database)
+        retained, _ = restored["leases"]
+        assert retained["claim_id"] == kept.claim_id and retained["released_version"] is None
+        assert retained["startup_revoked"] == 1 and retained["start_confirmed"] == 0
+        assert restored["admission"].admission_generation > kept.admission_generation
+        assert restored["starts"] == []
+        assert isinstance(sim.confirm_start(owner, **request), StartBlocked)
+        assert replay_state(database) == restored
 
 
 @pytest.mark.parametrize("branch", ["generation", "retention", "cancel_first"])
@@ -114,7 +588,9 @@ def test_recover_competes_before_writer_entry(
     before = recovery_state(database)
     assert before["tasks"] == [(a, "admitted", 1), (b, "queued", 2)]
     assert before["starts"] == before["requeues"] == []
-    assert (before["generation"] == original["generation"]) == (branch == "retention")
+    same_generation = before["admission"].admission_generation == (
+        original["admission"].admission_generation)
+    assert same_generation == (branch == "retention")
     retained, = before["leases"]
     assert retained[5:] == (None, int(branch != "retention"), 0, "not_started",
                              int(branch == "retention"))

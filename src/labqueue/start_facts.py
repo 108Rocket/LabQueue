@@ -15,7 +15,8 @@ def initialize_start_facts(db: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS simulated_claim_observations (
             claim_id TEXT PRIMARY KEY REFERENCES gpu_leases(claim_id),
             acquired_at INTEGER NOT NULL,
-            evidence_visible INTEGER NOT NULL DEFAULT 1 CHECK (evidence_visible IN (0, 1))
+            evidence_visible INTEGER NOT NULL DEFAULT 1 CHECK (evidence_visible IN (0, 1)),
+            last_heartbeat_at INTEGER
         )
     """)
     if legacy:
@@ -26,6 +27,10 @@ def initialize_start_facts(db: sqlite3.Connection) -> None:
         if db.execute("SELECT 1 FROM gpu_leases LEFT JOIN simulated_claim_observations "
                       "USING (claim_id) WHERE acquired_at IS NULL LIMIT 1").fetchone():
             raise sqlite3.IntegrityError("旧领取观测迁移不完整")
+    elif "last_heartbeat_at" not in {
+        row[1] for row in db.execute("PRAGMA table_info(simulated_claim_observations)")
+    }:
+        db.execute("ALTER TABLE simulated_claim_observations ADD COLUMN last_heartbeat_at INTEGER")
     db.execute("CREATE INDEX IF NOT EXISTS simulated_starts_by_claim "
                "ON simulated_start_events(claim_id)")
     db.execute("DROP VIEW IF EXISTS lease_start_facts")
