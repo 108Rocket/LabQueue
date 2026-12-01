@@ -61,17 +61,19 @@ def initialize_cancellations(db: sqlite3.Connection) -> None:
 
 BASE_CANCEL_ELIGIBLE_SQL = """
     ((t.status = 'queued'
-      AND NOT EXISTS (
-          SELECT 1 FROM gpu_leases l WHERE l.task_id=t.task_id AND
-              (l.released_version IS NULL OR l.startup_revoked<>1 OR l.start_confirmed<>0
-               OR l.reconciliation_pending<>0 OR l.execution_evidence<>'not_started'
-               OR EXISTS (SELECT 1 FROM simulated_start_events e WHERE e.claim_id=l.claim_id)
-               OR NOT EXISTS (SELECT 1 FROM verified_requeues r WHERE r.claim_id=l.claim_id
-                              AND r.released_version=l.released_version))))
+      AND NOT EXISTS (SELECT 1 FROM gpu_leases l
+                      WHERE l.task_id=t.task_id AND l.released_version IS NULL))
      OR (t.status = 'admitted' AND EXISTS (
         SELECT 1 FROM lease_start_facts l WHERE l.task_id = t.task_id
           AND l.released_version IS NULL AND l.start_fact='not_started')))
     AND NOT EXISTS (SELECT 1 FROM simulated_start_events WHERE task_id = t.task_id)
+    AND NOT EXISTS (
+        SELECT 1 FROM gpu_leases l WHERE l.task_id=t.task_id AND l.released_version IS NOT NULL
+          AND (l.startup_revoked<>1 OR l.start_confirmed<>0 OR l.reconciliation_pending<>0
+               OR l.execution_evidence<>'not_started'
+               OR EXISTS (SELECT 1 FROM simulated_start_events e WHERE e.claim_id=l.claim_id)
+               OR NOT EXISTS (SELECT 1 FROM verified_requeues r WHERE r.claim_id=l.claim_id
+                              AND r.released_version=l.released_version)))
 """
 CANCEL_ELIGIBLE_SQL = BASE_CANCEL_ELIGIBLE_SQL + """
     AND NOT EXISTS (SELECT 1 FROM cancellation_recovery_blocks WHERE task_id = t.task_id)
@@ -107,6 +109,7 @@ def _decide(store: "SubmissionStore", db: sqlite3.Connection, account: Account,
             task_id: str) -> tuple[str, str | None]:
     """以完整匹配的执行证据裁决取消，证据不明时保留原领取。"""
     status = db.execute("SELECT status FROM tasks WHERE task_id=?", (task_id,)).fetchone()[0]
+    lease = None
     if status in ("admitted", "running"):
         lease = db.execute("SELECT claim_id FROM gpu_leases WHERE task_id=? "
                            "AND released_version IS NULL", (task_id,)).fetchone()
@@ -118,6 +121,16 @@ def _decide(store: "SubmissionStore", db: sqlite3.Connection, account: Account,
             return "ineligible", "start_unverified"
         if fact == "started":
             return "ineligible", "past_cutoff"
+    elif status in ("completed", "failed"):
+        event = read_start(db, task_id)
+        if event and start_fact(db, event.claim_id) == "started":
+            return "ineligible", "past_cutoff"
+        return "ineligible", None
+    if not db.execute(
+        f"SELECT 1 FROM tasks t WHERE t.task_id=? AND {BASE_CANCEL_ELIGIBLE_SQL}", (task_id,)
+    ).fetchone():
+        return "ineligible", None
+    if lease is not None:
         released = db.execute("""
             UPDATE gpu_leases SET startup_revoked=1, reconciliation_pending=0,
                 released_version=(SELECT snapshot_version+1 FROM queue_state WHERE id=1)
@@ -125,15 +138,6 @@ def _decide(store: "SubmissionStore", db: sqlite3.Connection, account: Account,
         """, (lease[0], task_id)).rowcount
         if released != 1:
             raise sqlite3.IntegrityError("取消未能封闭并释放原领取")
-    elif status in ("completed", "failed"):
-        event = read_start(db, task_id)
-        if event and start_fact(db, event.claim_id) == "started":
-            return "ineligible", "past_cutoff"
-        return "ineligible", None
-    elif not db.execute(
-        f"SELECT 1 FROM tasks t WHERE t.task_id=? AND {BASE_CANCEL_ELIGIBLE_SQL}", (task_id,)
-    ).fetchone():
-        return "ineligible", None
     changed = db.execute(
         "UPDATE tasks SET status='cancelled' WHERE task_id=? AND status=?", (task_id, status)
     ).rowcount

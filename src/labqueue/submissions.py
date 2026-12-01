@@ -137,6 +137,7 @@ class SubmissionStore:
         self.path = path
         self._execution_lock = Lock()
         self._unverified_retention: set[str] = set()
+        self._pending_requeues: dict[str, tuple[str, str, int]] = {}
         self.cancellation_storage_failed = False
 
     @contextmanager
@@ -345,7 +346,8 @@ class SubmissionStore:
     def _claim_head(self) -> ClaimResult:
         result: ClaimResult
         with self.execution_writer() as db:
-            if self.cancellation_storage_failed or self._unverified_retention:
+            if (self.cancellation_storage_failed or self._unverified_retention
+                    or self._pending_requeues):
                 return ClaimBlocked("gpu_visibility_unknown")
             try:
                 admission = read_admission_for_dispatch(db)
@@ -393,6 +395,13 @@ class SubmissionStore:
 
     def _recover_claim(self, task_id: str, claim_id: str, gpu_uuid: str) -> int | None:
         with self.execution_writer() as db:
+            pending = self._pending_requeues.get(claim_id)
+            if pending is not None:
+                if pending[:2] != (task_id, gpu_uuid):
+                    return None
+                if self._verify_requeue(task_id, claim_id, gpu_uuid, pending[2]):
+                    return pending[2]
+                # Verified noncommit. Re-evaluate eligibility in this write transaction.
             if self.cancellation_storage_failed or claim_id in self._unverified_retention:
                 return None
             generation = read_admission(db).admission_generation
@@ -405,24 +414,39 @@ class SubmissionStore:
                 if rollback_open_transaction(db):
                     raise
                 db.close()
-                # Check the immutable release receipt under the execution lock, even if
-                # the simulator will subsequently claim the same GPU for the same task.
-                try:
-                    with closing(self._connect_readonly()) as observer:
-                        outcome = observer.execute("""
-                            SELECT l.released_version, r.released_version, f.start_fact
-                            FROM gpu_leases l JOIN lease_start_facts f USING (claim_id)
-                            LEFT JOIN verified_requeues r USING (claim_id)
-                            WHERE l.task_id=? AND l.claim_id=? AND l.gpu_uuid=?
-                        """, (task_id, claim_id, gpu_uuid)).fetchone()
-                except (sqlite3.Error, OSError):
-                    outcome = None
-                if outcome == (None, None, "not_started"):
+                # Keep the exact attempt under the execution lock until its receipt can be read.
+                self._pending_requeues[claim_id] = (task_id, gpu_uuid, version)
+                if not self._verify_requeue(task_id, claim_id, gpu_uuid, version):
                     raise sqlite3.OperationalError("已核实回队事务未提交") from error
-                if outcome is None or outcome[:2] != (version, version):
-                    self._unverified_retention.add(claim_id)
-                    raise RequeueCommitUnknown("无法证实原领取已回队") from error
             return version
+
+    def _verify_requeue(self, task_id: str, claim_id: str, gpu_uuid: str, version: int) -> bool:
+        """Clear this guard only on proof of commit or noncommit in one committed snapshot."""
+        try:
+            with closing(self._connect_readonly()) as observer:
+                outcome = observer.execute("""
+                    SELECT l.released_version, r.released_version, f.start_fact,
+                        EXISTS (SELECT 1 FROM cancellation_requests c
+                                WHERE c.task_id=t.task_id AND c.owner_id=t.owner_id
+                                  AND c.state='cancelled' AND t.status='cancelled'
+                                  AND c.resolved_version=l.released_version)
+                    FROM gpu_leases l JOIN tasks t USING (task_id)
+                    JOIN lease_start_facts f USING (claim_id)
+                    LEFT JOIN verified_requeues r USING (claim_id)
+                    WHERE l.task_id=? AND l.claim_id=? AND l.gpu_uuid=?
+                """, (task_id, claim_id, gpu_uuid)).fetchone()
+        except (sqlite3.Error, OSError) as error:
+            raise RequeueCommitUnknown("无法读取原领取回队结果") from error
+        if outcome is None:
+            raise RequeueCommitUnknown("无法找到原领取")
+        released, receipt, fact, cancelled = outcome
+        committed = released == receipt == version
+        if not committed and not (
+            receipt is None and ((released is None and fact == "not_started") or cancelled)
+        ):
+            raise RequeueCommitUnknown("无法证实原领取回队结果")
+        del self._pending_requeues[claim_id]
+        return committed
 
     def confirm_start(
         self, executor: Account, *, task_id: str, claim_id: str, gpu_uuid: str
@@ -458,7 +482,8 @@ class SubmissionStore:
             ):
                 initial_generation = observation.admission_generation
             stack.enter_context(self._execution_transaction(db))
-            if self.cancellation_storage_failed or self._unverified_retention:
+            if (self.cancellation_storage_failed or self._unverified_retention
+                    or self._pending_requeues):
                 return StartBlocked("execution_unverified")
             try:
                 result = decide_start(

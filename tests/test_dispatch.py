@@ -231,7 +231,9 @@ def test_requeue_while_observation_blocks_dispatch(client, database, admitted_st
 
 
 @pytest.mark.parametrize("history_fault", [None, "older_missing", "wrong_version"])
-def test_cancellation_after_two_recoveries(client, database, admitted_start, history_fault):
+@pytest.mark.parametrize("reclaimed", [False, True])
+def test_cancellation_after_two_recoveries(client, database, admitted_start, history_fault,
+                                          reclaimed):
     owner, _, request = admitted_start
     sim = client.app.state
     a = request["task_id"]
@@ -245,18 +247,134 @@ def test_cancellation_after_two_recoveries(client, database, admitted_start, his
         task_id=a, claim_id=second.claim_id, gpu_uuid=second.gpu_uuid)
     assert second_version > first_version
     with closing(sqlite3.connect(database, autocommit=True)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
         if history_fault == "older_missing":
             db.execute("DELETE FROM verified_requeues WHERE claim_id=?", (request["claim_id"],))
         elif history_fault == "wrong_version":
             db.execute("UPDATE verified_requeues SET released_version=? WHERE claim_id=?",
                        (first_version - 1, request["claim_id"]))
-    assert owner_task(client, owner, a)[1]["can_cancel"] is (history_fault is None)
+    if reclaimed:
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        assert sim.claim_head().task_id == a
+    eligible = owner_task(client, owner, a)[1]["can_cancel"]
     before = history(database)
-    assert client.post(f"/api/tasks/{a}/cancellations/{uuid4()}",
-                       headers=owner).json()["state"] == (
-                           "ineligible" if history_fault else "cancelled")
-    assert owner_task(client, owner, a)[1]["status"] == ("queued" if history_fault else "cancelled")
-    assert history(database) == before
+    url = f"/api/tasks/{a}/cancellations/{uuid4()}"
+    decision = client.post(url, headers=owner).json()
+    assert (eligible, decision["state"]) == (
+        (False, "ineligible") if history_fault else (True, "cancelled"))
+    status = "admitted" if reclaimed else "queued"
+    assert owner_task(client, owner, a)[1]["status"] == (status if history_fault else "cancelled")
+    after = recovery_state(database)
+    if reclaimed and not history_fault:
+        assert after["leases"][:-1] == before[:-1]
+        assert after["leases"][-1] == (
+            *before[-1][:5], int(decision["snapshot_version"]), 1, 0, "not_started", 0)
+    else:
+        assert after["leases"] == before
+    assert client.post(url, headers=owner).json() == decision
+    assert recovery_state(database) == after
+
+
+@pytest.mark.parametrize(("committed", "action"), [
+    (True, "claim"), (True, "start_a"), (True, "start_b"), (False, "claim"), (False, "start_b"),
+    (True, "retry"), (False, "retry"), (False, "cancel"), (False, "wrong_identity"),
+])
+def test_requeue_unknown_until_exact_readback(
+    client, database, admitted_start, monkeypatch, committed, action
+):
+    headers, _, a = admitted_start
+    owner = Account("demo-a", "group-a")
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    api_submit(client, headers)
+    lease_b = sim.claim_head()
+    b = dict(task_id=lease_b.task_id, claim_id=lease_b.claim_id, gpu_uuid=lease_b.gpu_uuid)
+    api_submit(client, headers)  # A waiting contender remains after either commit outcome.
+    if action in ("retry", "cancel", "wrong_identity"):
+        publish(client, {GPU_1: "busy", GPU_2: "idle"})
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+    else:
+        store.set_start_evidence_visible(a["claim_id"], False)
+        assert sim.confirm_start(owner, **a) == StartBlocked("execution_unverified")
+        store.set_start_evidence_visible(a["claim_id"], True)
+    connect, read = store._connect, store._connect_readonly
+    before = recovery_state(database)
+    unavailable = action in ("retry", "cancel", "wrong_identity")
+
+    class LoseReply:
+        def __init__(self):
+            self.db = connect()
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            if sql == "COMMIT":
+                if committed:
+                    self.db.execute(sql)
+                self.db.close()
+                raise sqlite3.OperationalError("lost recovery reply")
+            return self.db.execute(sql, parameters)
+
+    def limited_reader():
+        if unavailable:
+            raise sqlite3.OperationalError("read connection unavailable")
+        db = read()
+        db.set_authorizer(lambda op, table, *_: sqlite3.SQLITE_DENY
+                          if op == sqlite3.SQLITE_READ and table == "verified_requeues"
+                          else sqlite3.SQLITE_OK)
+        return db
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect_readonly", limited_reader)
+        with monkeypatch.context() as writer:
+            writer.setattr(store, "_connect", LoseReply)
+            with pytest.raises(RequeueCommitUnknown):
+                sim.recover_claim(**a)
+        observed = recovery_state(database)
+        if action == "cancel":
+            unavailable = False  # The cancellation receipt is readable again.
+            receipt = client.post(f"/api/tasks/{a['task_id']}/cancellations/{uuid4()}",
+                                  headers=headers).json()
+            assert receipt["state"] == "cancelled"
+            observed = recovery_state(database)
+        elif action == "wrong_identity":
+            assert sim.recover_claim(**(a | {"task_id": b["task_id"]})) is None
+        elif action != "retry":
+            sim.repair_retention()
+            if action == "claim":
+                assert sim.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+            elif action == "start_a":
+                fresh = sim.claim_head()
+                if isinstance(fresh, ClaimedLease):
+                    attempt = dict(task_id=fresh.task_id, claim_id=fresh.claim_id,
+                                   gpu_uuid=fresh.gpu_uuid)
+                else:
+                    attempt = a
+                assert sim.confirm_start(owner, **attempt) == StartBlocked("execution_unverified")
+            else:
+                assert sim.confirm_start(owner, **b) == StartBlocked("execution_unverified")
+            assert recovery_state(database) == observed
+        if action not in ("retry", "cancel"):
+            with pytest.raises(RequeueCommitUnknown):
+                sim.recover_claim(**a)
+        assert recovery_state(database) == observed
+    # This single matching invocation verifies the original outcome and, if appropriate, retries.
+    version = sim.recover_claim(**a)
+    verified = recovery_state(database)
+    if action == "cancel":
+        assert version is None and verified == observed
+    else:
+        assert version == before["version"] + 1
+        assert verified["leases"] == [
+            (*before["leases"][0][:5], version, 1, 0, "not_started", 0), before["leases"][1],
+        ]
+        assert verified["requeues"] == [(a["claim_id"], version)]
+        assert verified["version"] == version
+    assert sim.recover_claim(**a) is None and recovery_state(database) == verified
+    if action != "cancel":
+        assert sim.claim_head().task_id == a["task_id"]
+    assert isinstance(sim.confirm_start(owner, **b), StartConfirmed)
 
 
 @pytest.mark.parametrize("table,operation", [
@@ -332,7 +450,6 @@ def test_requeue_commit_faults(client, database, admitted_start, monkeypatch, fa
                 sim.recover_claim(**request)
         assert len(writers) == 1 and bool(reads) == (fault != "rollback")
     if fault == "read_outage":
-        assert store.retention_unverified(request["claim_id"])
         assert store.claim_head() == ClaimBlocked("gpu_visibility_unknown")
     if fault in ("lost_commit", "rollback"):
         assert recovery_state(database) == before
@@ -342,6 +459,8 @@ def test_requeue_commit_faults(client, database, admitted_start, monkeypatch, fa
         assert sim.claim_head().task_id == request["task_id"]
     else:
         assert recovery_state(database)["requeues"] == [(request["claim_id"], before["version"]+1)]
+        if fault == "read_outage":
+            assert sim.recover_claim(**request) == before["version"] + 1
         assert sim.recover_claim(**request) is None
 
 

@@ -91,3 +91,19 @@ context: ['{project-root}/_bmad-output/implementation-artifacts/epic-4-context.m
 |取消与迟到恢复|取消先提交，以及新领取已生成后，原恢复命令均为零写入。test_busy_recovery_reopens_writer_and_rechecks_after_cancel 额外以 SQLite 真忙锁触发新连接重试，核实取消后任务及历史保持原值。|
 |提交故障|test_requeue_commit_faults 覆盖已提交丢回执、连接关闭未提交、独立读取不可用和开放事务回滚。核对证据不足时不报告成功，读取不可用时派发保持关闭。|
 |局部写入失败及恢复隔离|test_requeue_rolls_back_partial_write 分别跳过版本更新和回执插入，独立快照逐项保持，解除故障后仅提交一次。test_recovery_isolates_failed_request_and_retries_without_unsafe_start 与 test_uncommittable_recovery_block_fails_closed 分别在持久任务阻断、全局取消存储故障下调用实际回队，业务表及版本零写入。既有逐领取隔离与 test_start_deadline_commit_order 的两种提交顺序均随全量回归运行。|
+
+### 独立复审退回与修复 · 2026-12-01
+
+独立复审在 `ada4359` 上发现三项问题。回队回执不可读时，普通保留补记可因租约已释放或已标记待核对而提前解除阻断；实际回滚后，原恢复入口会跳过再次核对；任务重领后，取消资格与裁决会遗漏已释放的历史领取。复审将三项列为合并前修复项。[完整独立复审会话](codex://threads/01a22fa7-b2c1-7a63-9700-b665db1294f7)
+
+**修复前后对照。** 在独立目录检出 `ada4359` 的源码，复制本次回归测试，仅将该目录的 src 加入 Python 导入路径。同一组 19 个参数化用例在旧源码上 11 项失败、8 项通过，修复后 19 项全部通过。可在本地锁定环境中运行 `uv run --locked pytest -q tests/test_dispatch.py -k "requeue_unknown_until_exact_readback or requeue_commit_faults or cancellation_after_two_recoveries"` 复验。
+
+|复审项|修复及持久状态证据|
+|---|---|
+|P1 · 未知时关闭派发与启动|共享 SubmissionStore 在实例锁内单独保留原任务、领取、GPU 和尝试的提交版本。只读连接持续拒绝访问 verified_requeues，其他租约数据可读时，分别注入真实提交和真实回滚。旧代码放行 A 重领启动、另一卡 B 启动；修复后即使执行普通保留补记也不能解锁，领取与启动均被拒。独立连接确认阻断期间没有新增领取、确认或启动。|
+|P2 · 原入口重新核对|第一次核对完全不可用后，通过相同 recover_claim 请求继续。未能读取回执时继续报告未知；读到匹配的释放版本与回执时返回原版本；证实未提交时在本次写事务内重读资格并安全重试。两条成功路径均只留一次原租约释放、一条回执、版本加 1。再调原入口后完整快照相同。另验错配请求不能解除阻断，期间本人取消已提交时恢复不复活任务。|
+|P2 · 历次回队与取消|两次回队后，在外键启用的库中分别删除较早回执或改错其释放版本。按 queued 和实际重领后的 admitted 两种状态核对本人列表、详情和取消命令。异常历史下均拒绝取消，当前租约及原历史保持；完整历史下取消成功，已重领的原卡只释放一次，同请求重放零改写。|
+
+**数据损坏边界。** 应用写连接启用 SQLite 外键约束，回队回执的领取 ID 引用租约主键。正常应用写入无法删除仍被回执引用的租约。复审另用禁用外键的外部连接删去旧租约并保留回执，产生失去所属任务关联的孤立回执。本轮支持在租约历史仍存在时核对每条释放与回执；孤立回执的发现、归属重建与数据库修复未纳入验收。
+
+**本轮全量回归。** `uv run --locked pytest -q` 通过 243 项，耗时 179.30 秒，保留既有的一条 Starlette TestClient/httpx 弃用提示。提前解锁、逐领取恢复隔离、到期与启动的两种提交顺序均随全量运行。两个 Node 页面测试文件共 72 项通过，0 跳过，包含列表与详情共享版本下限、跨页旧响应及回队快照回归。启动检查、Ruff、相对 `ada4359` 的 Git 差异检查均通过。范围为本地单进程、共享 SubmissionStore 的双卡模拟；待核对尝试保存在该实例内，进程重启后的综合故障验证仍归后续 Story。Sprint 保留 review，等待独立复验。
