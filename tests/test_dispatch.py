@@ -80,9 +80,10 @@ def start_state(database):
     return leases, events, tasks, version
 
 
-def recovery_state(database, *, named_leases=False, retention=False, audit_releases=False):
+def recovery_state(database, *, named_leases=False, retention=False, audit_releases=False,
+                   audit_starts=False):
     """Independent committed snapshot, including the FIFO keys and release receipts."""
-    with closing(sqlite3.connect(database)) as db:
+    with closing(sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
         leases = db.execute("SELECT * FROM gpu_leases ORDER BY acquired_version")
         if named_leases:
@@ -115,6 +116,9 @@ def recovery_state(database, *, named_leases=False, retention=False, audit_relea
         if audit_releases:
             state["release_writes"] = db.execute(
                 "SELECT * FROM release_writes ORDER BY rowid").fetchall()
+        if audit_starts:
+            state["start_inserts"] = db.execute(
+                "SELECT * FROM start_inserts ORDER BY rowid").fetchall()
         return state
 
 
