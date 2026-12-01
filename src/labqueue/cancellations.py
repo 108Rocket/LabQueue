@@ -65,7 +65,8 @@ BASE_CANCEL_ELIGIBLE_SQL = """
                       WHERE l.task_id=t.task_id AND l.released_version IS NULL))
      OR (t.status = 'admitted' AND EXISTS (
         SELECT 1 FROM lease_start_facts l WHERE l.task_id = t.task_id
-          AND l.released_version IS NULL AND l.start_fact='not_started')))
+          AND l.released_version IS NULL AND l.start_fact='not_started'
+          AND NOT EXISTS (SELECT 1 FROM verified_requeues r WHERE r.claim_id=l.claim_id))))
     AND NOT EXISTS (SELECT 1 FROM simulated_start_events WHERE task_id = t.task_id)
     AND NOT EXISTS (
         SELECT 1 FROM gpu_leases l WHERE l.task_id=t.task_id AND l.released_version IS NOT NULL

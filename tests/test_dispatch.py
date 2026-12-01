@@ -309,6 +309,83 @@ def deny_read(connect, table_name):
     return limited_reader
 
 
+@pytest.mark.parametrize("scenario", [
+    "first_admission", "reclaimed", "current_receipt", "pending_current_receipt",
+])
+def test_cancellation_requires_open_claim_without_release_receipt(
+    client, database, admitted_start, monkeypatch, scenario
+):
+    from test_cancellations import history as all_history
+
+    owner, _, request = admitted_start
+    sim = client.app.state
+    task_id = request["task_id"]
+    receipts = []
+    if scenario != "first_admission":
+        for _ in range(2):
+            publish(client, None)
+            version = sim.recover_claim(**request)
+            assert version is not None
+            receipts.append((request["claim_id"], version))
+            publish(client, {GPU_1: "idle", GPU_2: "idle"})
+            lease = sim.claim_head()
+            assert lease.task_id == task_id and lease.claim_id != request["claim_id"]
+            request = dict(task_id=task_id, claim_id=lease.claim_id, gpu_uuid=lease.gpu_uuid)
+    contradictory = scenario in ("current_receipt", "pending_current_receipt")
+    if scenario == "pending_current_receipt":
+        store = sim.recover_claim.__self__
+        publish(client, {GPU_1: "busy", GPU_2: "idle"})
+        with monkeypatch.context() as patch, lose_commit_reply(store, monkeypatch, committed=False):
+            patch.setattr(store, "_connect_readonly", deny_read(store._connect_readonly,
+                                                                "verified_requeues"))
+            with pytest.raises(RequeueCommitUnknown):
+                sim.recover_claim(**request)
+    if contradictory:
+        # Use an existing snapshot version after acquisition, as in the independent repro.
+        publish(client, {GPU_1: "idle", GPU_2: "busy"})
+        with closing(sqlite3.connect(database, autocommit=True)) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
+            version = db.execute("SELECT snapshot_version FROM queue_state").fetchone()[0]
+            assert version > lease.acquired_version
+            receipts.append((request["claim_id"], version))
+            db.execute("INSERT INTO verified_requeues VALUES (?, ?)", receipts[-1])
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+    if scenario == "pending_current_receipt":
+        with pytest.raises(RequeueCommitUnknown):
+            sim.recover_claim(**request)
+    before = all_history(database)
+    assert before["verified_requeues"] == receipts
+    assert before["gpu_leases"][-1][0] == request["claim_id"]
+    assert before["gpu_leases"][-1][5] is None
+    version, view = owner_task(client, owner, task_id)
+    assert view["status"] == "admitted"
+    key = str(uuid4())
+    url = f"/api/tasks/{task_id}/cancellations/{key}"
+    response = client.post(url, headers=owner)
+    assert response.status_code == 200
+    decision = response.json()
+    state = "ineligible" if contradictory else "cancelled"
+    assert (view["can_cancel"], decision["state"]) == (not contradictory, state)
+    assert decision == dict(task_id=task_id, request_id=key, state=state,
+                            snapshot_version=str(version + 2))
+    after = all_history(database)
+    expected = before | {
+        "cancellation_requests": [("demo-a", task_id, key, state, version + 1, version + 2, None)],
+        "queue_state": [(*before["queue_state"][0][:-1], version + 2)],
+    }
+    if not contradictory:
+        old_task, = before["tasks"]
+        expected["tasks"] = [(*old_task[:7], "cancelled", *old_task[8:])]
+        expected["gpu_leases"] = [
+            *before["gpu_leases"][:-1], (*before["gpu_leases"][-1][:5], version+2,
+                                         1, 0, "not_started", 0),
+        ]
+    assert after == expected
+    assert client.post(url, headers=owner).json() == decision
+    assert all_history(database) == after
+
+
 @pytest.fixture
 def paired_claims(client, admitted_start):
     headers, _, a = admitted_start
