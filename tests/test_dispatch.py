@@ -462,6 +462,71 @@ def test_heartbeat_requires_matching_running_evidence(
     assert replay_state(database) == before
 
 
+@pytest.mark.parametrize("evidence", ["old_receipt_only", "current_receipt", "terminal_result"])
+def test_heartbeat_after_requeue_checks_current_evidence(
+    client, database, admitted_start, evidence
+):
+    from test_cancellations import history as business_history
+
+    _, _, old = admitted_start
+    sim = client.app.state
+    owner = Account("demo-a", "group-a")
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    released = sim.recover_claim(**old)
+    assert released is not None
+    publish(client, {GPU_1: "idle", GPU_2: "busy"})
+    lease = sim.claim_head()
+    assert isinstance(lease, ClaimedLease)
+    assert (lease.task_id, lease.gpu_uuid) == (old["task_id"], GPU_1)
+    assert lease.claim_id != old["claim_id"]
+    current = dict(task_id=lease.task_id, claim_id=lease.claim_id, gpu_uuid=lease.gpu_uuid)
+    started = sim.confirm_start(owner, **current)
+    assert isinstance(started, StartConfirmed)
+    sim.observations.advance_clock(2)
+    assert sim.report_heartbeat(owner, **current)
+
+    with closing(sqlite3.connect(database, autocommit=True)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        receipts = db.execute("SELECT claim_id, released_version FROM verified_requeues").fetchall()
+        assert receipts == [(old["claim_id"], released)]
+        if evidence == "current_receipt":
+            db.execute("INSERT INTO verified_requeues (claim_id, released_version) VALUES (?, ?)",
+                       (lease.claim_id, started.snapshot_version))
+        elif evidence == "terminal_result":
+            db.execute("INSERT INTO simulated_results (task_id, outcome) VALUES (?, 'completed')",
+                       (lease.task_id,))
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+    # Even an acknowledgement at the already-recorded tick requires current eligibility.
+    same_tick = business_history(database)
+    accepted_at_two = sim.report_heartbeat(owner, **current)
+    assert business_history(database) == same_tick
+    sim.observations.advance_clock(4)
+    before = business_history(database)
+    accepted_at_four = sim.report_heartbeat(owner, **current)
+    after = business_history(database)
+
+    sim.set_start_evidence_visible(lease.claim_id, False)
+    pending = []
+    for tick in (11, 12, 13, 14):
+        sim.observations.advance_clock(tick)
+        retained = replay_state(database)["leases"][-1]
+        assert retained["claim_id"] == lease.claim_id and retained["released_version"] is None
+        pending.append(retained["reconciliation_pending"])
+
+    valid = evidence == "old_receipt_only"
+    assert (accepted_at_two, accepted_at_four, pending) == (
+        valid, valid, [0, 0, 0, 1] if valid else [0, 1, 1, 1])
+    observations = [(old["claim_id"], 0, 1, None), (lease.claim_id, 0, 1, 2)]
+    assert before["simulated_claim_observations"] == observations
+    if valid:
+        assert after == before | {"simulated_claim_observations": [
+            observations[0], (lease.claim_id, 0, 1, 4)]}
+    else:
+        assert after == before
+
+
 def test_existing_claim_observations_upgrade_preserves_missing_evidence(database):
     with TestClient(create_app(database), base_url=BASE_URL) as client:
         headers = login(client)

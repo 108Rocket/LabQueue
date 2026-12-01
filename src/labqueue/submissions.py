@@ -534,10 +534,12 @@ class SubmissionStore:
             if claim_id in self._unverified_retention:
                 return False
             current = db.execute("""
-                SELECT last_heartbeat_at FROM gpu_leases JOIN tasks USING (task_id)
+                SELECT last_heartbeat_at FROM gpu_leases AS lease JOIN tasks AS task USING (task_id)
                 JOIN simulated_claim_observations USING (claim_id)
                 WHERE task_id=? AND claim_id=? AND gpu_uuid=? AND owner_id=?
                   AND status='running' AND released_version IS NULL AND reconciliation_pending=0
+                  AND NOT EXISTS (SELECT 1 FROM verified_requeues WHERE claim_id=lease.claim_id)
+                  AND NOT EXISTS (SELECT 1 FROM simulated_results WHERE task_id=task.task_id)
                 """, (task_id, claim_id, gpu_uuid, executor.owner_id)).fetchone()
             if current is None or start_fact(db, claim_id) != "started":
                 return False
