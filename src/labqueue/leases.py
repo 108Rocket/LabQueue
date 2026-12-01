@@ -33,6 +33,10 @@ class ClaimCommitUnknown(Exception):
         self.claim_id = claim_id
 
 
+class RequeueCommitUnknown(Exception):
+    """无法确认该领取是否已按原序回队。"""
+
+
 ClaimResult = ClaimedLease | ClaimBlocked
 
 
@@ -68,6 +72,53 @@ def initialize_leases(db: sqlite3.Connection) -> None:
         CREATE UNIQUE INDEX IF NOT EXISTS current_lease_by_task ON gpu_leases (task_id)
         WHERE released_version IS NULL
         """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS verified_requeues (
+            claim_id TEXT PRIMARY KEY NOT NULL REFERENCES gpu_leases(claim_id),
+            released_version INTEGER NOT NULL UNIQUE
+        )
+        """)
+
+
+# Both the FIFO barrier and the recovery command decide from this writer's snapshot.
+REQUEUE_CANDIDATES = """
+    FROM gpu_leases AS lease JOIN tasks AS task USING (task_id)
+    JOIN lease_start_facts AS fact ON fact.claim_id=lease.claim_id
+    WHERE task.status='admitted' AND lease.released_version IS NULL
+      AND fact.start_fact='not_started' AND lease.start_confirmed=0
+      AND (lease.admission_generation<>? OR lease.startup_revoked=1
+           OR lease.reconciliation_pending=1)
+"""
+
+
+def requeue_claim(db: sqlite3.Connection, task_id: str, claim_id: str, gpu_uuid: str,
+                  generation: int) -> int | None:
+    eligible = db.execute(
+        "SELECT 1 " + REQUEUE_CANDIDATES +
+        " AND task.task_id=? AND lease.claim_id=? AND lease.gpu_uuid=?"
+        " AND NOT EXISTS (SELECT 1 FROM cancellation_recovery_blocks WHERE task_id=?)",
+        (generation, task_id, claim_id, gpu_uuid, task_id),
+    ).fetchone()
+    if not eligible:
+        return None
+    version_row = db.execute("""
+        UPDATE queue_state SET snapshot_version=snapshot_version+1 WHERE id=1
+        RETURNING snapshot_version
+    """).fetchone()
+    if version_row is None:
+        raise sqlite3.IntegrityError("无法推进回队快照版本")
+    version = version_row[0]
+    released = db.execute("""
+        UPDATE gpu_leases SET released_version=?, startup_revoked=1, reconciliation_pending=0
+        WHERE claim_id=? AND released_version IS NULL
+    """, (version, claim_id)).rowcount
+    queued = db.execute("UPDATE tasks SET status='queued' WHERE task_id=? AND status='admitted'",
+                        (task_id,)).rowcount
+    recorded = db.execute("INSERT INTO verified_requeues VALUES (?, ?)",
+                          (claim_id, version)).rowcount
+    if (released, queued, recorded) != (1, 1, 1):
+        raise sqlite3.IntegrityError("无法同时提交已核实回队的任务及原租约")
+    return version
 
 
 def dispatch_options(db: sqlite3.Connection, state: AdmissionState) -> DispatchOptions:
@@ -85,16 +136,10 @@ def dispatch_options(db: sqlite3.Connection, state: AdmissionState) -> DispatchO
     ).fetchone():
         return DispatchOptions("gpu_visibility_unknown", head_id)
 
-    if head is not None and db.execute("""
-        SELECT 1 FROM gpu_leases AS lease JOIN tasks AS task USING (task_id)
-        WHERE lease.released_version IS NULL AND task.status = 'admitted'
-          AND task.enqueue_seq < ? AND lease.start_confirmed = 0
-          AND EXISTS (SELECT 1 FROM lease_start_facts f WHERE f.claim_id=lease.claim_id
-                      AND f.start_fact='not_started')
-          AND (lease.admission_generation <> ? OR lease.startup_revoked = 1
-               OR lease.reconciliation_pending = 1)
-        LIMIT 1
-        """, (head[1], state.admission_generation)).fetchone():
+    if head is not None and db.execute(
+        "SELECT 1 " + REQUEUE_CANDIDATES + " AND task.enqueue_seq < ? LIMIT 1",
+        (state.admission_generation, head[1]),
+    ).fetchone():
         return DispatchOptions("requeue_required", head_id)
 
     if not state.candidate_uuids:

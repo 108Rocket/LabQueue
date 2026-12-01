@@ -110,6 +110,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         app.state.observations = store.initialize()
         recovery_pending = recover_cancellations(store)
         app.state.claim_head = store.claim_head
+        app.state.recover_claim = store.recover_claim
         app.state.report_end = store.report_end
         app.state.confirm_start = store.confirm_start
         app.state.set_start_evidence_visible = store.set_start_evidence_visible

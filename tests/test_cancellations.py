@@ -28,6 +28,7 @@ def history(path):
         "tasks",
         "queue_state",
         "gpu_leases",
+        "verified_requeues",
         "simulated_start_events",
         "simulated_results",
         "cancellation_requests",
@@ -904,6 +905,9 @@ def test_recovery_isolates_failed_request_and_retries_without_unsafe_start(
         retained = history(database)
         assert retained["cancellation_recovery_blocks"] == [("demo-a", a, ka)]
         assert retained["gpu_leases"] == [(*before_lease[0][:-1], 1)]
+        assert not client.app.state.recover_claim.__self__.cancellation_storage_failed
+        assert client.app.state.recover_claim(**args) is None
+        assert history(database) == retained
         assert next(row for row in retained["cancellation_requests"] if row[2] == kb) == b_terminal
         assert_view(client, headers, a, "admitted", False)
         assert client.app.state.confirm_start(owner, **args) == StartBlocked(
@@ -937,6 +941,7 @@ def test_uncommittable_recovery_block_fails_closed(database, monkeypatch, reject
         owner = Account("demo-a", "group-a")
         key = str(uuid4())
         cancellations._advance(store, owner, task, key, "accept")
+        publish(client, {GPU_1: "busy", GPU_2: "idle"})
         with closing(sqlite3.connect(database)) as db:
             failure = "ABORT, 'synthetic block failure'" if rejection == "ABORT" else "IGNORE"
             db.execute(f"""CREATE TRIGGER deny_block BEFORE INSERT ON cancellation_recovery_blocks
@@ -951,6 +956,11 @@ def test_uncommittable_recovery_block_fails_closed(database, monkeypatch, reject
             )
             with pytest.raises(sqlite3.Error, match=message):
                 cancellations.recover_cancellations(store)
+        assert history(database) == before
+        assert store.cancellation_storage_failed and not before["cancellation_recovery_blocks"]
+        assert before["gpu_leases"][0][5:10] == (None, 1, 0, "not_started", 0)
+        assert client.app.state.recover_claim(task_id=task, claim_id=lease.claim_id,
+                                              gpu_uuid=lease.gpu_uuid) is None
         assert history(database) == before
         assert client.app.state.confirm_start(owner, task_id=task, claim_id=lease.claim_id,
             gpu_uuid=lease.gpu_uuid) == StartBlocked("execution_unverified")

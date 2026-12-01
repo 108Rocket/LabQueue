@@ -33,7 +33,7 @@ let sessionValid = true;
 let sessionCheck = null;
 let pageSuspended = false;
 let readEpoch = 0;
-let actionButton = null;
+let cancelControls = [];
 let displayedPending = "";
 
 class VersionCoordinationError extends Error {}
@@ -124,7 +124,10 @@ function checkTaskSession() {
 }
 
 function markLastConfirmed(message) {
-  if (actionButton) actionButton.disabled = true;
+  for (const control of cancelControls) {
+    if (detailId) control.disabled = true;
+    else control.hidden = true;
+  }
   taskFeedback.textContent = displayedVersion === null ? message : `上次确认。${message}`;
 }
 
@@ -208,7 +211,7 @@ function taskCard(task, outputId) {
   const registration = document.createElement("p");
   const confirmedAt = task.queued_at.replace("T", " ").replace(/(?:\.\d+)?Z$/, " UTC");
   const confirmation = `确认时间 ${confirmedAt}`;
-  registration.textContent = detailId ? `入队序号 ${task.enqueue_seq} · ${confirmation}` : confirmation;
+  registration.textContent = `入队序号 ${task.enqueue_seq} · ${confirmation}`;
   card.append(registration);
   if (task.cancellation) {
     const notice = document.createElement("p");
@@ -221,6 +224,14 @@ function taskCard(task, outputId) {
     card.append(notice);
   }
   if (detailId) addCancelControl(card, task);
+  else if (task.can_cancel && (!task.cancellation
+      || ["sealed", "ineligible"].includes(task.cancellation.state))) {
+    const cancelLink = document.createElement("a");
+    cancelLink.href = `/tasks/${encodeURIComponent(task.task_id)}`;
+    cancelLink.textContent = "前往详情取消";
+    card.append(cancelLink);
+    cancelControls.push(cancelLink);
+  }
   if (outputId) addOutputControl(card, outputId);
   return card;
 }
@@ -233,7 +244,7 @@ function addCancelControl(card, task) {
   button.type = "button";
   button.textContent = seal ? "核对并封存旧取消请求" : "取消任务";
   card.append(button);
-  actionButton = button;
+  cancelControls.push(button);
   button.addEventListener("click", async () => {
     if (button.disabled || taskResults.hidden || !checkTaskSession()) return;
     const prompt = seal
@@ -378,8 +389,8 @@ async function refreshTasks() {
       }
       // 已显示的同版本只更新反馈。历史恢复重新构建卡片，丢弃旧输出和读取状态。
       if (taskResults.hidden || version !== displayedVersion || signature !== displayedPending
-          || actionButton?.disabled) {
-        actionButton = null;
+          || cancelControls.some(control => control.disabled || control.hidden)) {
+        cancelControls = [];
         const cards = document.createDocumentFragment();
         for (const task of tasks ?? []) cards.append(taskCard(task, outputId));
         taskResults.replaceChildren(cards);
