@@ -1179,9 +1179,18 @@ def test_cancel_commits_before_late_recovery(client, database, admitted_start, m
     class PausedWriter:
         def __init__(self):
             self.db = connect()
+            self.changes = getattr(caller, "recovery_changes", None)
+            if self.changes is not None:
+                self.initial_changes = self.db.total_changes
+                self.changes[self.db] = None
 
         def __getattr__(self, name):
             return getattr(self.db, name)
+
+        def close(self):
+            if self.changes is not None and self.changes[self.db] is None:
+                self.changes[self.db] = self.db.total_changes - self.initial_changes
+            self.db.close()
 
         def execute(self, sql, parameters=()):
             if sql == "BEGIN IMMEDIATE" and getattr(caller, "recovering", False):
@@ -1198,9 +1207,19 @@ def test_cancel_commits_before_late_recovery(client, database, admitted_start, m
                 return result
             return self.db.execute(sql, parameters)
 
-    def delayed_recovery():
-        caller.recovering = True
-        return sim.recover_claim(**request)
+    def recover_without_writes(stage, *, pause=False):
+        # Each attempt opens its own writer. Include connections closed on a busy retry.
+        changes = {}
+        caller.recovery_changes = changes
+        caller.recovering = pause
+        try:
+            result = sim.recover_claim(**request)
+        finally:
+            del caller.recovery_changes
+            caller.recovering = False
+        deltas = list(changes.values())
+        assert deltas and all(delta == 0 for delta in deltas), (stage, deltas)
+        return result
 
     def wait_at(event, worker, boundary):
         if not event.wait(10):
@@ -1219,10 +1238,10 @@ def test_cancel_commits_before_late_recovery(client, database, admitted_start, m
         "cancellations": [(*identity, "cancelled", accepted, resolved, None)],
     }
     release_audit = {"release_writes": [(old, resolved)]}
+    monkeypatch.setattr(store, "_connect", PausedWriter)
     with monkeypatch.context() as patch, ThreadPoolExecutor(2) as pool:
-        patch.setattr(store, "_connect", PausedWriter)
         patch.setattr(cancellations, "_advance_once", identify_decision)
-        recovering = pool.submit(delayed_recovery)
+        recovering = pool.submit(recover_without_writes, "late", pause=True)
         try:
             wait_at(at_begin, recovering, "recovery BEGIN IMMEDIATE")
             assert retention_state(database) == ready
@@ -1247,7 +1266,7 @@ def test_cancel_commits_before_late_recovery(client, database, admitted_start, m
             allow_begin.set()
         assert recovering.result(10) is None
     assert retention_state(database) == cancelled
-    assert sim.recover_claim(**request) is None
+    assert recover_without_writes("repeat") is None
     assert retention_state(database) == cancelled
     if monitoring_failed:
         assert sim.claim_head() == ClaimBlocked("gpu_monitoring_failed")
@@ -1280,7 +1299,7 @@ def test_cancel_commits_before_late_recovery(client, database, admitted_start, m
         "observations": [*available["observations"],
                          (fresh.claim_id, available["admission"].clock, 1, None)],
     }
-    assert sim.recover_claim(**request) is None
+    assert recover_without_writes("after_handoff") is None
     assert retention_state(database, audit_releases=True) == handed_off | release_audit
 
 
