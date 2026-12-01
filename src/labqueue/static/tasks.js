@@ -34,6 +34,7 @@ let sessionCheck = null;
 let pageSuspended = false;
 let readEpoch = 0;
 let cancelControls = [];
+let detailStatus = null;
 let displayedPending = "";
 
 class VersionCoordinationError extends Error {}
@@ -110,6 +111,7 @@ function invalidateTaskSession() {
   sessionValid = false;
   displayedVersion = null;
   taskResults.replaceChildren();
+  detailStatus = null;
   refreshButton.disabled = true;
   taskFeedback.textContent = "会话已失效，请刷新页面继续。";
 }
@@ -123,9 +125,17 @@ function checkTaskSession() {
   return sessionValid;
 }
 
+function disableDetailAction(control) {
+  // 浏览器会在禁用当前按钮时移走焦点，先把它交给本任务的状态行。
+  if (document.activeElement === control && !pageSuspended && document.hasFocus()) {
+    detailStatus.focus();
+  }
+  control.disabled = true;
+}
+
 function markLastConfirmed(message) {
   for (const control of cancelControls) {
-    if (detailId) control.disabled = true;
+    if (detailId) disableDetailAction(control);
     else control.hidden = true;
   }
   taskFeedback.textContent = displayedVersion === null ? message : `上次确认。${message}`;
@@ -184,6 +194,10 @@ function taskCard(task, outputId) {
   }
   const queued = task.status === "queued";
   const status = document.createElement("p");
+  if (detailId) {
+    status.tabIndex = -1;
+    detailStatus = status;
+  }
   if (queued) status.textContent = `排队中 · 全局队位 ${task.queue_position}`;
   else if (task.status === "admitted") status.textContent = "已获准";
   else if (task.status === "running") status.textContent = "运行中";
@@ -264,7 +278,7 @@ function addCancelControl(card, task) {
         id = seal ? fact.request_id : crypto.randomUUID();
         pending[detailId] = id;
         accessVersionStorage(() => localStorage.setItem(pendingKey, JSON.stringify(pending)));
-        button.disabled = true;
+        disableDetailAction(button);
         taskFeedback.textContent = "正在核对取消请求。";
       });
       if (!id || epoch !== readEpoch || !checkTaskSession()) return;
@@ -390,10 +404,14 @@ async function refreshTasks() {
       // 已显示的同版本只更新反馈。历史恢复重新构建卡片，丢弃旧输出和读取状态。
       if (taskResults.hidden || version !== displayedVersion || signature !== displayedPending
           || cancelControls.some(control => control.disabled || control.hidden)) {
+        const restoreFocus = detailId && detailStatus && document.hasFocus()
+          && (document.activeElement === detailStatus || cancelControls.includes(document.activeElement));
+        detailStatus = null;
         cancelControls = [];
         const cards = document.createDocumentFragment();
         for (const task of tasks ?? []) cards.append(taskCard(task, outputId));
         taskResults.replaceChildren(cards);
+        if (restoreFocus && detailStatus) detailStatus.focus();
         displayedPending = signature;
       }
       taskResults.hidden = false;
