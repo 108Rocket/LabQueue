@@ -1,6 +1,6 @@
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from threading import Event, local
 from uuid import uuid4
@@ -275,6 +275,157 @@ def test_cancellation_after_two_recoveries(client, database, admitted_start, his
     assert recovery_state(database) == after
 
 
+@contextmanager
+def lose_commit_reply(store, monkeypatch, *, committed):
+    connect = store._connect
+
+    class LoseReply:
+        def __init__(self):
+            self.db = connect()
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            if sql == "COMMIT":
+                if committed:
+                    self.db.execute(sql)
+                self.db.close()
+                raise sqlite3.OperationalError("lost commit reply")
+            return self.db.execute(sql, parameters)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect", LoseReply)
+        yield
+
+
+def deny_read(connect, table_name):
+    def limited_reader():
+        db = connect()
+        db.set_authorizer(lambda op, table, *_:
+                          sqlite3.SQLITE_DENY if op == sqlite3.SQLITE_READ and table == table_name
+                          else sqlite3.SQLITE_OK)
+        return db
+    return limited_reader
+
+
+@pytest.fixture
+def paired_claims(client, admitted_start):
+    headers, _, a = admitted_start
+    api_submit(client, headers)
+    lease = client.app.state.claim_head()
+    return a, dict(task_id=lease.task_id, claim_id=lease.claim_id, gpu_uuid=lease.gpu_uuid)
+
+
+@pytest.mark.parametrize("condition", [
+    "ordinary", "hidden_fact", "other_pending", "queued_with_lease", "released_no_receipt",
+])
+def test_requeue_outcome_is_independent_of_new_start_fact(
+    client, database, paired_claims, monkeypatch, condition
+):
+    a, b = paired_claims
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "busy" if condition == "other_pending" else "idle"})
+    publish(client, {GPU_1: "idle", GPU_2: "idle"})
+    if condition != "ordinary":
+        with monkeypatch.context() as patch, lose_commit_reply(store, monkeypatch, committed=False):
+            patch.setattr(store, "_connect_readonly", deny_read(store._connect_readonly,
+                                                                "verified_requeues"))
+            for attempt in ([a, b] if condition == "other_pending" else [a]):
+                with pytest.raises(RequeueCommitUnknown):
+                    sim.recover_claim(**attempt)
+    store.set_start_evidence_visible(a["claim_id"], False)
+    if condition in ("queued_with_lease", "released_no_receipt"):
+        with closing(sqlite3.connect(database, autocommit=True)) as db:
+            if condition == "queued_with_lease":
+                db.execute("UPDATE tasks SET status='queued' WHERE task_id=?", (a["task_id"],))
+            else:
+                db.execute("UPDATE gpu_leases SET released_version=acquired_version+1 "
+                           "WHERE claim_id=?", (a["claim_id"],))
+    before = recovery_state(database)
+    if condition in ("queued_with_lease", "released_no_receipt"):
+        with pytest.raises(RequeueCommitUnknown):
+            sim.recover_claim(**a)
+    else:
+        assert sim.recover_claim(**a) is None
+        assert before["leases"][0][5] is None and before["requeues"] == []
+    assert recovery_state(database) == before
+    result = sim.confirm_start(Account("demo-a", "group-a"), **b)
+    if condition in ("ordinary", "hidden_fact"):
+        assert isinstance(result, StartConfirmed) and result.task_id == b["task_id"]
+    else:
+        assert result == StartBlocked("execution_unverified") and recovery_state(database) == before
+
+
+@pytest.mark.parametrize("replay", [
+    "normal", "matching", "wrong_owner", "wrong_task", "wrong_claim", "wrong_gpu",
+    "unconfirmed", "hidden", "unreadable", "unreadable_lease", "incomplete", "retention_guard",
+    "cancellation_guard",
+])
+def test_existing_start_receipt_while_requeue_unknown(
+    client, database, paired_claims, monkeypatch, replay
+):
+    a, b = paired_claims
+    sim = client.app.state
+    store = sim.confirm_start.__self__
+    owner = Account("demo-a", "group-a")
+    if replay != "unconfirmed":
+        with monkeypatch.context() as patch, lose_commit_reply(store, monkeypatch, committed=True):
+            patch.setattr(store, "_connect_readonly", deny_read(store._connect_readonly,
+                                                                "simulated_start_events"))
+            with pytest.raises(StartCommitUnknown):
+                sim.confirm_start(owner, **b)
+        if replay != "retention_guard":
+            sim.repair_retention()
+            expected = sim.confirm_start(owner, **b)
+            assert isinstance(expected, StartConfirmed)
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    if replay == "hidden":
+        store.set_start_evidence_visible(b["claim_id"], False)
+    if replay == "incomplete":
+        with closing(sqlite3.connect(database, autocommit=True)) as db:
+            db.execute("UPDATE simulated_start_events SET gpu_uuid=? WHERE task_id=?",
+                       (GPU_1, b["task_id"]))
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect_readonly", deny_read(store._connect_readonly,
+                                                            "verified_requeues"))
+        if replay != "normal":
+            with lose_commit_reply(store, monkeypatch, committed=True):
+                with pytest.raises(RequeueCommitUnknown):
+                    sim.recover_claim(**a)
+        if replay == "cancellation_guard":
+            patch.setattr(store, "cancellation_storage_failed", True)
+        if replay in ("unreadable", "unreadable_lease"):
+            table = "gpu_leases" if replay == "unreadable_lease" else "simulated_start_events"
+            patch.setattr(store, "_connect", deny_read(store._connect, table))
+        statements = []
+        connect = store._connect
+
+        def trace_writes():
+            db = connect()
+            db.set_trace_callback(statements.append)
+            return db
+
+        patch.setattr(store, "_connect", trace_writes)
+        before = recovery_state(database)
+        if replay == "wrong_owner":
+            owner = Account("demo-b", "group-b")
+        request = b | {
+            "wrong_task": {"task_id": a["task_id"]}, "wrong_claim": {"claim_id": a["claim_id"]},
+            "wrong_gpu": {"gpu_uuid": GPU_1},
+        }.get(replay, {})
+        result = sim.confirm_start(owner, **request)
+        if replay in ("normal", "matching"):
+            assert result == expected
+        else:
+            assert result == StartBlocked("execution_unverified")
+        assert len(before["starts"]) == int(replay != "unconfirmed")
+        assert recovery_state(database) == before
+        assert not any(sql.lstrip().upper().startswith(("UPDATE", "INSERT", "DELETE", "REPLACE"))
+                       for sql in statements)
+
+
 @pytest.mark.parametrize(("committed", "action"), [
     (True, "claim"), (True, "start_a"), (True, "start_b"), (False, "claim"), (False, "start_b"),
     (True, "retry"), (False, "retry"), (False, "cancel"), (False, "wrong_identity"),
@@ -297,24 +448,9 @@ def test_requeue_unknown_until_exact_readback(
         store.set_start_evidence_visible(a["claim_id"], False)
         assert sim.confirm_start(owner, **a) == StartBlocked("execution_unverified")
         store.set_start_evidence_visible(a["claim_id"], True)
-    connect, read = store._connect, store._connect_readonly
+    read = store._connect_readonly
     before = recovery_state(database)
     unavailable = action in ("retry", "cancel", "wrong_identity")
-
-    class LoseReply:
-        def __init__(self):
-            self.db = connect()
-
-        def __getattr__(self, name):
-            return getattr(self.db, name)
-
-        def execute(self, sql, parameters=()):
-            if sql == "COMMIT":
-                if committed:
-                    self.db.execute(sql)
-                self.db.close()
-                raise sqlite3.OperationalError("lost recovery reply")
-            return self.db.execute(sql, parameters)
 
     def limited_reader():
         if unavailable:
@@ -327,8 +463,7 @@ def test_requeue_unknown_until_exact_readback(
 
     with monkeypatch.context() as patch:
         patch.setattr(store, "_connect_readonly", limited_reader)
-        with monkeypatch.context() as writer:
-            writer.setattr(store, "_connect", LoseReply)
+        with lose_commit_reply(store, monkeypatch, committed=committed):
             with pytest.raises(RequeueCommitUnknown):
                 sim.recover_claim(**a)
         observed = recovery_state(database)

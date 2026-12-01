@@ -59,7 +59,7 @@ def read_start(db: sqlite3.Connection, task_id: str) -> StartConfirmed | None:
 def decide_start(
     db: sqlite3.Connection, executor: Account, task_id: str, claim_id: str, gpu_uuid: str,
     retain: Callable[[sqlite3.Connection, str], None],
-    initial_generation: int | None,
+    initial_generation: int | None, *, replay_only: bool = False,
 ) -> StartResult:
     """在调用方持有的写事务中裁决启动。"""
     current = db.execute("""
@@ -85,6 +85,8 @@ def decide_start(
         if event is not None:
             return event
         fact = "unknown"
+    if replay_only:
+        return StartBlocked("execution_unverified")
     if fact == "unknown":
         retain(db, claim_id)
         return StartBlocked("execution_unverified")

@@ -425,13 +425,12 @@ class SubmissionStore:
         try:
             with closing(self._connect_readonly()) as observer:
                 outcome = observer.execute("""
-                    SELECT l.released_version, r.released_version, f.start_fact,
+                    SELECT l.released_version, r.released_version, t.status,
                         EXISTS (SELECT 1 FROM cancellation_requests c
                                 WHERE c.task_id=t.task_id AND c.owner_id=t.owner_id
                                   AND c.state='cancelled' AND t.status='cancelled'
                                   AND c.resolved_version=l.released_version)
                     FROM gpu_leases l JOIN tasks t USING (task_id)
-                    JOIN lease_start_facts f USING (claim_id)
                     LEFT JOIN verified_requeues r USING (claim_id)
                     WHERE l.task_id=? AND l.claim_id=? AND l.gpu_uuid=?
                 """, (task_id, claim_id, gpu_uuid)).fetchone()
@@ -439,10 +438,10 @@ class SubmissionStore:
             raise RequeueCommitUnknown("无法读取原领取回队结果") from error
         if outcome is None:
             raise RequeueCommitUnknown("无法找到原领取")
-        released, receipt, fact, cancelled = outcome
+        released, receipt, status, cancelled = outcome
         committed = released == receipt == version
         if not committed and not (
-            receipt is None and ((released is None and fact == "not_started") or cancelled)
+            receipt is None and ((released is None and status == "admitted") or cancelled)
         ):
             raise RequeueCommitUnknown("无法证实原领取回队结果")
         del self._pending_requeues[claim_id]
@@ -482,17 +481,23 @@ class SubmissionStore:
             ):
                 initial_generation = observation.admission_generation
             stack.enter_context(self._execution_transaction(db))
-            if (self.cancellation_storage_failed or self._unverified_retention
-                    or self._pending_requeues):
+            if self.cancellation_storage_failed or self._unverified_retention:
                 return StartBlocked("execution_unverified")
+            replay_only = bool(self._pending_requeues)
             try:
                 result = decide_start(
-                    db, executor, task_id, claim_id, gpu_uuid, self.retain_claim, initial_generation
+                    db, executor, task_id, claim_id, gpu_uuid, self.retain_claim,
+                    initial_generation, replay_only=replay_only,
                 )
-            except BaseException:
+            except BaseException as error:
                 rollback_open_transaction(db)
+                if replay_only and isinstance(error, sqlite3.Error):
+                    return StartBlocked("execution_unverified")
                 raise
 
+            if replay_only:
+                return result if isinstance(result, StartConfirmed) else StartBlocked(
+                    "execution_unverified")
             try:
                 db.execute("COMMIT")
             except sqlite3.Error as error:
