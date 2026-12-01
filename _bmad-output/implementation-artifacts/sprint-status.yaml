@@ -60,5 +60,5 @@ development_status:
   4-3-旧领取在原租约保留和重新领取后都不可重放: done
   4-4-待核对记录写入失败后保持准入关闭: done
   4-5-取消抢先提交后-迟到的恢复不能使任务回队: done
-  4-6-用崩溃重放验证一致性门槛: review
+  4-6-用崩溃重放验证一致性门槛: done
   epic-4-retrospective: optional
