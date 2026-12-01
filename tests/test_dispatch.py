@@ -21,6 +21,7 @@ from test_submissions import (
     publish,
 )
 
+import labqueue.cancellations as cancellations
 from labqueue.app import create_app
 from labqueue.auth import Account
 from labqueue.leases import ClaimBlocked, ClaimCommitUnknown, ClaimedLease, RequeueCommitUnknown
@@ -79,7 +80,7 @@ def start_state(database):
     return leases, events, tasks, version
 
 
-def recovery_state(database, *, named_leases=False, retention=False):
+def recovery_state(database, *, named_leases=False, retention=False, audit_releases=False):
     """Independent committed snapshot, including the FIFO keys and release receipts."""
     with closing(sqlite3.connect(database)) as db:
         db.execute("BEGIN")
@@ -111,6 +112,9 @@ def recovery_state(database, *, named_leases=False, retention=False):
                 "SELECT * FROM cancellation_requests ORDER BY rowid").fetchall()
             state["blocks"] = db.execute(
                 "SELECT * FROM cancellation_recovery_blocks ORDER BY rowid").fetchall()
+        if audit_releases:
+            state["release_writes"] = db.execute(
+                "SELECT * FROM release_writes ORDER BY rowid").fetchall()
         return state
 
 
@@ -118,8 +122,9 @@ def replay_state(database):
     return recovery_state(database, named_leases=True)
 
 
-def retention_state(database):
-    return recovery_state(database, named_leases=True, retention=True)
+def retention_state(database, *, audit_releases=False):
+    return recovery_state(database, named_leases=True, retention=True,
+                          audit_releases=audit_releases)
 
 
 @contextmanager
@@ -1088,6 +1093,195 @@ def test_recover_competes_before_writer_entry(
     if branch == "retention":
         started = sim.confirm_start(owner, task_id=a, claim_id=fresh.claim_id, gpu_uuid=GPU_1)
         assert isinstance(started, StartConfirmed) and started.execution_owner_id == owner.owner_id
+
+
+def assert_observation_publication(before, after, sample, *, reason, candidates, version_delta):
+    admission = after["admission"]
+    attempt = admission.publication_attempt_id
+    assert attempt and attempt != before["admission"].publication_attempt_id
+    assert sample.sequence > before["admission"].published_sequence
+    assert after == before | {
+        "admission": replace(before["admission"], issued_sequence=sample.sequence,
+                             published_sequence=sample.sequence, deadline=sample.deadline,
+                             admission_generation=before["admission"].admission_generation
+                             + int(reason == "gpu_monitoring_failed"),
+                             waiting_reason=reason, candidate_uuids=candidates,
+                             publication_attempt_id=attempt),
+        "version": before["version"] + version_delta,
+    }
+
+
+@pytest.mark.parametrize("fault", ["monitoring_failed", "pending_reconciliation"])
+def test_cancel_commits_before_late_recovery(client, database, admitted_start, monkeypatch, fault):
+    headers, _, request = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    owner = Account("demo-a", "group-a")
+    a, old = request["task_id"], request["claim_id"]
+    b = api_submit(client, headers)["task_id"]
+    key = str(uuid4())
+    path = f"/api/tasks/{a}/cancellations/{key}"
+    # Record even a second write of the same release version, from any connection.
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""
+            CREATE TABLE release_writes (claim_id TEXT, release_version INTEGER);
+            CREATE TRIGGER audit_release AFTER UPDATE OF released_version ON gpu_leases
+            WHEN NEW.released_version IS NOT NULL
+            BEGIN INSERT INTO release_writes VALUES (NEW.claim_id, NEW.released_version); END;
+        """)
+    original = retention_state(database)
+    original_lease, = original["leases"]
+    assert original["tasks"] == [(a, "admitted", 1), (b, "queued", 2)]
+    assert original["starts"] == original["requeues"] == original["cancellations"] == []
+    assert original["admission"].candidate_uuids == (GPU_1, GPU_2)
+    assert original_lease["admission_generation"] == original["admission"].admission_generation
+    assert original_lease["reconciliation_pending"] == 0
+    monitoring_failed = fault == "monitoring_failed"
+    if monitoring_failed:
+        sample = publish(client, None)
+        ready = retention_state(database)
+        assert_observation_publication(original, ready, sample, reason="gpu_monitoring_failed",
+                                       candidates=(), version_delta=1)
+    else:
+        sim.set_start_evidence_visible(old, False)
+        assert sim.confirm_start(owner, **request) == StartBlocked("execution_unverified")
+        pending = retention_state(database)
+        lease = original_lease | {"reconciliation_pending": 1}
+        clock = original["admission"].clock
+        assert pending == original | {
+            "leases": [lease], "facts": [(old, a, "unknown")],
+            "observations": [(old, clock, 0, None)], "version": original["version"] + 2,
+        }
+        sim.set_start_evidence_visible(old, True)
+        ready = retention_state(database)
+        assert ready == original | {"leases": [lease], "version": pending["version"] + 1}
+        assert ready["admission"].clock < ready["admission"].deadline
+    retained, = ready["leases"]
+    assert all(retained[field] == value for field, value in request.items())
+    assert retained["released_version"] is None and retained["startup_revoked"] == 0
+    assert retained["start_confirmed"] == 0 and retained["execution_evidence"] == "not_started"
+    assert retained["reconciliation_pending"] == int(not monitoring_failed)
+    assert ready["facts"] == [(old, a, "not_started")]
+
+    at_begin, allow_begin = Event(), Event()
+    at_commit, allow_commit = Event(), Event()
+    caller = local()
+    connect = store._connect
+    advance = cancellations._advance_once
+
+    def identify_decision(store, account, task_id, request_id, action):
+        caller.deciding = action == "decide" and (account.owner_id, task_id, request_id) == identity
+        try:
+            return advance(store, account, task_id, request_id, action)
+        finally:
+            caller.deciding = False
+
+    class PausedWriter:
+        def __init__(self):
+            self.db = connect()
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            if sql == "BEGIN IMMEDIATE" and getattr(caller, "recovering", False):
+                assert not self.db.in_transaction
+                at_begin.set()
+                assert allow_begin.wait(10)
+            if sql == "COMMIT" and getattr(caller, "deciding", False):
+                assert self.db.in_transaction
+                at_commit.set()
+                assert allow_commit.wait(10)
+                result = self.db.execute(sql, parameters)
+                assert retention_state(database, audit_releases=True) == cancelled | release_audit
+                caller.deciding = False
+                return result
+            return self.db.execute(sql, parameters)
+
+    def delayed_recovery():
+        caller.recovering = True
+        return sim.recover_claim(**request)
+
+    def wait_at(event, worker, boundary):
+        if not event.wait(10):
+            if worker.done():
+                worker.result()
+            pytest.fail(f"Worker did not reach {boundary}")
+
+    accepted = ready["version"] + 1
+    resolved = accepted + 1
+    released = retained | {"released_version": resolved, "startup_revoked": 1,
+                           "reconciliation_pending": 0}
+    identity = (owner.owner_id, a, key)
+    cancelled = ready | {
+        "version": resolved, "tasks": [(a, "cancelled", 1), (b, "queued", 2)],
+        "leases": [released], "facts": [(old, a, "unknown")],
+        "cancellations": [(*identity, "cancelled", accepted, resolved, None)],
+    }
+    release_audit = {"release_writes": [(old, resolved)]}
+    with monkeypatch.context() as patch, ThreadPoolExecutor(2) as pool:
+        patch.setattr(store, "_connect", PausedWriter)
+        patch.setattr(cancellations, "_advance_once", identify_decision)
+        recovering = pool.submit(delayed_recovery)
+        try:
+            wait_at(at_begin, recovering, "recovery BEGIN IMMEDIATE")
+            assert retention_state(database) == ready
+            cancelling = pool.submit(client.post, path, headers=headers)
+            wait_at(at_commit, cancelling, "cancellation decision COMMIT")
+            assert retention_state(database) == ready | {
+                "version": accepted, "cancellations": [(*identity, "processing", accepted,
+                                                        None, None)],
+            }
+            allow_commit.set()
+            response = cancelling.result(10)
+            assert response.status_code == 200
+            assert response.json() == {"task_id": a, "request_id": key, "state": "cancelled",
+                                       "snapshot_version": str(resolved)}
+            assert retention_state(database) == cancelled
+            page = client.get(f"/api/tasks/{a}", params={"request_id": key}, headers=headers).json()
+            assert page["snapshot_version"] == str(resolved)
+            assert page["task"]["status"] == "cancelled" and not page["task"]["can_cancel"]
+            assert page["task"]["cancellation"] == {"request_id": key, "state": "cancelled"}
+        finally:
+            allow_commit.set()
+            allow_begin.set()
+        assert recovering.result(10) is None
+    assert retention_state(database) == cancelled
+    assert sim.recover_claim(**request) is None
+    assert retention_state(database) == cancelled
+    if monitoring_failed:
+        assert sim.claim_head() == ClaimBlocked("gpu_monitoring_failed")
+        assert retention_state(database) == cancelled
+        previous = cancelled
+    else:
+        sample = publish(client, {GPU_1: "busy", GPU_2: "idle"})
+        previous = retention_state(database)
+        assert_observation_publication(cancelled, previous, sample, reason="waiting_dispatch",
+                                       candidates=(GPU_2,), version_delta=0)
+        assert previous["admission"].clock < sample.deadline
+    sample = publish(client, {GPU_1: "idle", GPU_2: "busy"})
+    available = retention_state(database)
+    assert_observation_publication(previous, available, sample, reason="waiting_dispatch",
+                                   candidates=(GPU_1,), version_delta=int(monitoring_failed))
+    assert available["admission"].clock < sample.deadline
+    fresh = sim.claim_head()
+    assert isinstance(fresh, ClaimedLease) and fresh.claim_id != old
+    acquired = available["version"] + 1
+    generation = available["admission"].admission_generation
+    assert fresh == ClaimedLease(fresh.claim_id, b, GPU_1, generation, acquired)
+    assert acquired > resolved
+    new_lease = original_lease | {"claim_id": fresh.claim_id, "task_id": b,
+                                  "admission_generation": generation, "acquired_version": acquired}
+    handed_off = retention_state(database)
+    assert handed_off == available | {
+        "version": acquired, "tasks": [(a, "cancelled", 1), (b, "admitted", 2)],
+        "leases": [released, new_lease],
+        "facts": sorted([*available["facts"], (fresh.claim_id, b, "not_started")]),
+        "observations": [*available["observations"],
+                         (fresh.claim_id, available["admission"].clock, 1, None)],
+    }
+    assert sim.recover_claim(**request) is None
+    assert retention_state(database, audit_releases=True) == handed_off | release_audit
 
 
 @pytest.mark.parametrize("reason", [
