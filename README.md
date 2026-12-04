@@ -4,6 +4,8 @@
 
 当前已实现本地双卡模拟：可信身份提交、跨组全局 FIFO 排队、本人任务与私有输出、模拟观测和单卡租约、启动与终态、取消竞争及故障恢复。显存可以未知，任务命令仅作为数据保存，未执行真实 GPU 作业。
 
+**2026-12-04 · Clever 分支交付**　PR #20 已合入主线。基于该提交的 14 项模拟验收条件、两项 NFR、真实取消接口及 Windows 安装记录见[综合验收报告](docs/clever-acceptance.md)。BMAD 的 Git 与 Sprint 取证见[项目复盘](retrospective.md)。[实验 A 方案](docs/experiment-a.md)已提交，尚待 Vamsinger 操作两条路径。
+
 ## 本地启动
 
 在仓库根目录为合成账号设置本次本地运行的密码，再启动服务。`demo-a` 属于 `group-a`，`demo-b` 属于 `group-b`，组映射在服务端预置。
@@ -53,7 +55,7 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 
 **Story 完成不等于课程作业全部完成。** Epic 汇总仍为 `in-progress`；最终 GATE-01 至 GATE-04、NFR-02 汇总、浏览器人工 UX 复核、实验 A、真实决策数量与证据审计、复盘、安装复现和 M3/M4 交付记录仍需收尾。NFR-01 已有 Story 4.6 的跨重启模拟证据，最终验收应引用并核对其适用范围。真实 L20 属于另行启用的条件目标，不是当前模拟 Story 的已完成内容。
 
-下一步先核对并合入 PR #20，再按 [剩余任务清单](docs/remaining-tasks.md) 收尾。协作者从 [交接文档](docs/collaborator-handoff.md) 领取任务，避免重复开发已完成的 Story。
+12 月 1 日的[剩余任务清单](docs/remaining-tasks.md)保留当时的分工和完成标准；当前分支的进度见该清单开头。协作者可从[交接文档](docs/collaborator-handoff.md)核对各项职责。
 
 作业仅通过 GitHub 仓库交付。不汇报、不录屏、不做实验 B，也没有临时需求变更；保留实验 A。M1/M2 已有 [组内评审记录](_bmad-output/planning-artifacts/m2-readiness-preflight.md)，不等同于教师签核。课程门槛见 [作业要求](docs/course-requirements.md)，其中旧进度栏待按当前证据统一更新。每个新的 BMAD 工作流使用新对话，技能在 AI 对话中调用，不是 PowerShell 命令。
 
