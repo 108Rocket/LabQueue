@@ -1,6 +1,6 @@
 # 环境说明
 
-本次按用户要求在 Windows 本地搭建，目录 `F:\Postgraduate Eng\Homework\LabQueue`。没有连接 V100，没有运行 GPU 任务或训练。
+下文的本机路径和工具版本来自 2026-10-11 的首次搭建记录。当前版本可在本地提交、查询和取消合成任务。安装后按 [README](../README.md#本地启动) 设置两个测试账号的密码，启动服务，再按[使用指南](user-guide.md)核对第一项任务。
 
 ## 版本与可复现安装
 
@@ -44,7 +44,7 @@ uv run --locked python scripts/check_env.py
 uv run --locked uvicorn labqueue.app:app --host 127.0.0.1 --port 8000
 ```
 
-无需管理员权限；默认没有外网监听、数据库迁移、GPU 探测或任务启动。SQLite 存储、账号、每用户代理与 NVML 权限在架构阶段确定。不要为搭建该环境安装 CUDA、PyTorch 或启动探测训练。
+模拟服务绑定回环地址，使用运行账号的私有 SQLite 库。登录前在启动服务的同一终端设置 `LABQUEUE_DEMO_A_PASSWORD` 和 `LABQUEUE_DEMO_B_PASSWORD`。命令只作为任务数据保存，真实 GPU 执行保持关闭。
 
 ## BMAD 文件
 
@@ -52,8 +52,7 @@ uv run --locked uvicorn labqueue.app:app --host 127.0.0.1 --port 8000
 - BMAD 第三方许可证保留在 `docs/third-party/BMAD-LICENSE.txt`；本项目自身的开源许可证尚未由维护者选定。
 - `_bmad/custom/config.toml` 固定团队中文配置；个人 `config.user.toml` 被 Git 忽略。
 - 更新 BMAD 时保持课程版本 6.12.1，先核对课程要求与变更，不自动升级到 latest。
-- `_bmad-output/planning-artifacts/` 存放规划产物；`implementation-artifacts/` 后续存 Story、Sprint 状态及实现证据。
-- `product-brief.md`、`project-context.md` 当前是草稿。其他必交产物尚未完成，不用空壳文件伪装完成。
+- `_bmad-output/planning-artifacts/` 存放规划产物，`_bmad-output/implementation-artifacts/` 存放 Story、Sprint 状态及实现证据。课程交付进度见[剩余任务清单](remaining-tasks.md)。
 
 ## GitHub
 
@@ -65,4 +64,4 @@ uv run --locked uvicorn labqueue.app:app --host 127.0.0.1 --port 8000
 
 ## 验证范围
 
-`check_env.py` 检查实际导入、首页渲染、健康接口和未开放写入/执行 API 的边界。Ruff 只检查本项目代码，跳过 BMAD 第三方文件。本次检查不验证公平算法、GPU 观测、任务隔离、取消、性能或实验 A/B。
+`check_env.py` 在临时库上检查首页、健康接口和允许的写入路由，包括会话、提交和取消。浏览器操作及效果见[浏览器复核记录](ux-review/README.md)。另一台机器的安装复现由 R8 单独记录。

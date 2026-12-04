@@ -123,9 +123,17 @@ function checkTaskSession() {
   return sessionValid;
 }
 
+function disableDetailAction(control) {
+  // 浏览器会在禁用当前按钮时移走焦点，先把它交给本任务的状态行。
+  if (document.activeElement === control && !pageSuspended && document.hasFocus()) {
+    byId("detail-task-status").focus();
+  }
+  control.disabled = true;
+}
+
 function markLastConfirmed(message) {
   for (const control of cancelControls) {
-    if (detailId) control.disabled = true;
+    if (detailId) disableDetailAction(control);
     else control.hidden = true;
   }
   taskFeedback.textContent = displayedVersion === null ? message : `上次确认。${message}`;
@@ -184,6 +192,10 @@ function taskCard(task, outputId) {
   }
   const queued = task.status === "queued";
   const status = document.createElement("p");
+  if (detailId) {
+    status.id = "detail-task-status";
+    status.tabIndex = -1;
+  }
   if (queued) status.textContent = `排队中 · 全局队位 ${task.queue_position}`;
   else if (task.status === "admitted") status.textContent = "已获准";
   else if (task.status === "running") status.textContent = "运行中";
@@ -242,6 +254,7 @@ function addCancelControl(card, task) {
   if (!seal && (!task.can_cancel || (fact && !["sealed", "ineligible"].includes(fact.state)))) return;
   const button = document.createElement("button");
   button.type = "button";
+  button.id = seal ? "seal-cancel-request" : "cancel-task";
   button.textContent = seal ? "核对并封存旧取消请求" : "取消任务";
   card.append(button);
   cancelControls.push(button);
@@ -264,7 +277,7 @@ function addCancelControl(card, task) {
         id = seal ? fact.request_id : crypto.randomUUID();
         pending[detailId] = id;
         accessVersionStorage(() => localStorage.setItem(pendingKey, JSON.stringify(pending)));
-        button.disabled = true;
+        disableDetailAction(button);
         taskFeedback.textContent = "正在核对取消请求。";
       });
       if (!id || epoch !== readEpoch || !checkTaskSession()) return;
@@ -303,6 +316,7 @@ function addOutputControl(card, outputId) {
   const feedback = document.createElement("p");
   feedback.setAttribute("role", "status");
   button.type = "button";
+  button.id = "read-private-output";
   button.textContent = "读取私有输出";
   card.append(button, feedback);
   button.addEventListener("click", async () => {
@@ -390,13 +404,20 @@ async function refreshTasks() {
       // 已显示的同版本只更新反馈。历史恢复重新构建卡片，丢弃旧输出和读取状态。
       if (taskResults.hidden || version !== displayedVersion || signature !== displayedPending
           || cancelControls.some(control => control.disabled || control.hidden)) {
+        const focused = document.activeElement;
+        const focusedId = detailId && document.hasFocus() && taskResults.contains(focused) && focused.id;
+        const focusedCancel = cancelControls.includes(focused);
         cancelControls = [];
         const cards = document.createDocumentFragment();
         for (const task of tasks ?? []) cards.append(taskCard(task, outputId));
         taskResults.replaceChildren(cards);
+        taskResults.hidden = false;
+        if (focusedId) {
+          const target = byId(focusedId) ?? (focusedCancel ? byId("detail-task-status") : null);
+          target?.focus();
+        }
         displayedPending = signature;
       }
-      taskResults.hidden = false;
       displayedVersion = version;
       reportedRequest = Math.max(requestNumber, reportedRequest);
       if (tasks === null) taskFeedback.textContent = "未找到该任务。";

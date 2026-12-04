@@ -59,8 +59,17 @@ function makePage(detail, shared = makeSharedVersionStore(), scope = "test-sessi
     return {
       tag, children: [], textContent: "", dataset: {},
       append(...children) { this.children.push(...children); },
-      replaceChildren(...children) { this.children = children; },
+      replaceChildren(...children) {
+        if (this.children.some(child => child.contains(document.activeElement))) document.activeElement = document.body;
+        this.children = children;
+      },
       contains(node) { return this === node || this.children.some((child) => child.contains(node)); },
+      focus() { document.activeElement = this; document.focusCalls.push(this); },
+      get disabled() { return this._disabled ?? false; },
+      set disabled(value) {
+        if (value && document.activeElement === this) document.activeElement = document.body;
+        this._disabled = value;
+      },
       setAttribute() {},
       addEventListener(type, handler) { handlers.set(type, handler); },
       fire(type, event) { return handlers.get(type)(event); },
@@ -79,12 +88,23 @@ function makePage(detail, shared = makeSharedVersionStore(), scope = "test-sessi
   shared.tabs.add(pageWindow);
   const fetches = [];
   const document = makeElement("document");
+  function findId(node, id) {
+    if (node.id === id) return node;
+    for (const child of node.children) {
+      const found = findId(child, id);
+      if (found) return found;
+    }
+  }
   Object.assign(document, {
-    getElementById: (id) => elements.get(id) || null,
+    getElementById: (id) => elements.get(id) || findId(elements.get("task-results"), id) || null,
     createElement: makeElement,
     createDocumentFragment: () => makeElement("fragment"),
     visibilityState: "visible",
+    body: makeElement("body"),
+    hasFocus: () => true,
+    focusCalls: [],
   });
+  document.activeElement = document.body;
   Object.defineProperty(document, "cookie", { get: () => shared.cookie });
   runInNewContext(scripts, {
     document,
@@ -123,6 +143,7 @@ function makePage(detail, shared = makeSharedVersionStore(), scope = "test-sessi
     return element.tag === "a" ? [element] : element.children.flatMap(linksOf);
   }
   return {
+    document,
     refresh: () => elements.get("refresh-tasks").fire("click"),
     logout: () => elements.get("logout").fire("click"),
     readOutput: () => elements.get("task-results").children[0].children[0].children
@@ -869,6 +890,122 @@ test(`${status} 跨页核对未知、主动封存、完整快照恢复入口，�
   }
 });
 }
+
+for (const seal of [false, true]) {
+  const action = seal ? "核对并封存旧取消请求" : "取消任务";
+  test(`键盘确认「${action}」后，焦点随完整快照回到当前任务状态`, async () => {
+    const shared = makeSharedVersionStore();
+    const page = makePage(true, shared);
+    const oldId = "58d3dc13-67b6-427b-81fb-524090a6f733";
+    const initial = { can_cancel: true };
+    if (seal) {
+      shared.values.set("labqueue.cancel-requests.test-session", JSON.stringify({ [taskId]: oldId }));
+      initial.cancellation = { request_id: oldId, state: "unknown" };
+    }
+    page.reply(0, snapshot(true, "2", initial));
+    await settle();
+    const button = page.button(action);
+    button.focus();
+    page.confirmWith(() => false);
+    await button.fire("click");
+    assert.equal(page.document.activeElement, button);
+    page.confirmWith(() => true);
+    const command = button.fire("click");
+    await settle();
+    const pendingStatus = page.document.activeElement;
+    assert.match(pendingStatus.textContent, /全局队位 2/);
+    const cancellation = { request_id: seal ? oldId : page.fetches[1].path.split("/").at(-1),
+      state: seal ? "sealed" : "cancelled" };
+    page.reply(1, { task_id: taskId, snapshot_version: "3", ...cancellation });
+    await settle();
+    const updated = seal ? { can_cancel: true } : { status: "cancelled", queue_position: null,
+      waiting_reason: null, can_cancel: false };
+    page.reply(2, snapshot(true, "3", { ...updated, cancellation }));
+    await command;
+    assert.notEqual(page.document.activeElement, pendingStatus);
+    assert.equal(page.document.activeElement.tabIndex, -1);
+    assert.equal(page.document.activeElement.textContent, seal ? "排队中 · 全局队位 2" : "已取消");
+    assert.ok(page.document.getElementById("task-results").contains(page.document.activeElement));
+  });
+}
+
+test("取消等待期间已移焦、转到其他标签页或退出时，更新不抢焦点", async () => {
+  for (const destination of ["refresh", "other-tab", "logout"]) {
+    const shared = makeSharedVersionStore();
+    const page = makePage(true, shared);
+    page.reply(0, snapshot(true, "2", { can_cancel: true }));
+    await settle();
+    const button = page.button("取消任务");
+    button.focus();
+    const command = button.fire("click");
+    await settle();
+    const cancellation = { request_id: page.fetches[1].path.split("/").at(-1), state: "cancelled" };
+    page.reply(1, { ...cancellation, task_id: taskId, snapshot_version: "3" });
+    await settle();
+    const refresh = page.document.getElementById("refresh-tasks");
+    if (destination === "refresh") refresh.focus();
+    if (destination === "other-tab") page.document.hasFocus = () => false;
+    if (destination === "logout") {
+      shared.cookie = "";
+      page.fire("storage", { key: "labqueue.session-change" });
+    }
+    const focusCalls = page.document.focusCalls.length;
+    page.reply(2, snapshot(true, "3", { status: "cancelled", queue_position: null,
+      waiting_reason: null, cancellation }));
+    await command;
+    assert.equal(page.document.focusCalls.length, focusCalls);
+    assert.equal(page.document.activeElement, destination === "refresh" ? refresh : page.document.body);
+    if (destination === "logout") assert.equal(page.rows(), "");
+  }
+});
+
+test("确认后等待跨页锁期间换焦或离开标签页，禁用按钮不抢焦点", async () => {
+  for (const destination of ["refresh", "other-tab", "logout"]) {
+    const shared = makeSharedVersionStore();
+    const page = makePage(true, shared);
+    page.reply(0, snapshot(true, "2", { can_cancel: true }));
+    await settle();
+    let release;
+    const locked = shared.locks.request(versionKey, () => new Promise(resolve => { release = resolve; }));
+    await settle();
+    const button = page.button("取消任务");
+    button.focus();
+    const command = button.fire("click");
+    assert.equal(page.fetches.length, 1);
+    if (destination === "refresh") page.document.getElementById("refresh-tasks").focus();
+    if (destination === "other-tab") page.document.hasFocus = () => false;
+    if (destination === "logout") {
+      shared.cookie = "";
+      page.fire("storage", { key: "labqueue.session-change" });
+    }
+    const focusCalls = page.document.focusCalls.length;
+    release();
+    await locked;
+    await settle();
+    if (destination === "logout") assert.equal(page.fetches.length, 1);
+    else page.fetches[1].interrupt();
+    await command;
+    assert.equal(page.document.focusCalls.length, focusCalls);
+  }
+});
+
+test("只读详情刷新保留同一操作的焦点，操作消失时移到任务状态", async () => {
+  for (const control of ["cancel-task", "read-private-output"]) {
+    const page = makePage(true);
+    const output_id = "58d3dc13-67b6-427b-81fb-524090a6f733";
+    page.reply(0, { ...snapshot(true, "2", { can_cancel: true }), output_id });
+    await settle();
+    const refresh = page.refresh();
+    page.document.getElementById(control).focus();
+    page.reply(1, { ...snapshot(true, "3", { can_cancel: true, queue_position: 1 }), output_id });
+    await refresh;
+    assert.equal(page.document.activeElement, page.document.getElementById(control));
+    const updated = page.refresh();
+    page.reply(2, { ...snapshot(true, "4", { can_cancel: false }), output_id });
+    await updated;
+    assert.equal(page.document.activeElement.id, control === "cancel-task" ? "detail-task-status" : control);
+  }
+});
 
 test("取消回执提高共享版本下限，列表和详情仅从完整快照显示已取消", async () => {
   const shared = makeSharedVersionStore();

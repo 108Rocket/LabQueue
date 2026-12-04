@@ -16,6 +16,8 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 
 本地双卡模拟请只运行一个服务工作进程，并让 HTTP 取消、取消恢复、启动确认和派发入口共享应用创建的同一个 `SubmissionStore`。取消阻断记录写入失败时，这些入口依靠该实例的锁及关闭标记阻止新增启动和租约。另建 store（即使连接同一 SQLite 文件）或启用多个工作进程时，此保证不适用。
 
+首次使用可参照[本地模拟使用指南](docs/user-guide.md)，从提交第一项任务一直操作到核对回执、取消和换号。
+
 访问 <http://127.0.0.1:8000>，API 文档在 <http://127.0.0.1:8000/docs>。关闭终端中的服务按 `Ctrl+C`。
 
 登录后可用任务名和合成命令（例如 `echo synthetic-job`）提交，显存选择「未知」即可。任务保存在运行账号的私有目录，Windows 使用 `%LOCALAPPDATA%\LabQueue\labqueue.sqlite3`，Linux 使用 `~/.local/share/labqueue/labqueue.sqlite3`。服务重启后重新登录，可用原提交键核对回执。
@@ -40,7 +42,7 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 
 ## 当前进度与交付边界
 
-截至 2026-12-01，`codex/story-4-6@c4070e9` 的 [Sprint 状态](_bmad-output/implementation-artifacts/sprint-status.yaml) 中，4 个 Epic 下的 **16 个 Story 均为 done**。Story 4.6 已独立复审通过；[PR #20](https://github.com/108Rocket/LabQueue/pull/20) 在本次文档核对时开放、尚未合并，`main@a731b33` 已包含前 15 个 Story。此处为带版本的进度快照，后续合并状态以 PR 为准。
+截至 2026-12-01，`codex/story-4-6@c4070e9` 的 [Sprint 状态](_bmad-output/implementation-artifacts/sprint-status.yaml) 中，4 个 Epic 下的 **16 个 Story 均为 done**。Story 4.6 已独立复审，并于同日通过 [PR #20](https://github.com/108Rocket/LabQueue/pull/20) 合入 `main@1df2862`。
 
 | 已完成的 Story | 模拟功能与验收范围 |
 | --- | --- |
@@ -53,7 +55,7 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 
 **Story 完成不等于课程作业全部完成。** Epic 汇总仍为 `in-progress`；最终 GATE-01 至 GATE-04、NFR-02 汇总、浏览器人工 UX 复核、实验 A、真实决策数量与证据审计、复盘、安装复现和 M3/M4 交付记录仍需收尾。NFR-01 已有 Story 4.6 的跨重启模拟证据，最终验收应引用并核对其适用范围。真实 L20 属于另行启用的条件目标，不是当前模拟 Story 的已完成内容。
 
-下一步先核对并合入 PR #20，再按 [剩余任务清单](docs/remaining-tasks.md) 收尾。协作者从 [交接文档](docs/collaborator-handoff.md) 领取任务，避免重复开发已完成的 Story。
+rare 的[浏览器复核记录](docs/ux-review/README.md)收录操作步骤、截图、缺陷和回归结果。团队按[剩余任务清单](docs/remaining-tasks.md)收尾。协作者从 [交接文档](docs/collaborator-handoff.md) 领取任务，避免重复开发已完成的 Story。
 
 作业仅通过 GitHub 仓库交付。不汇报、不录屏、不做实验 B，也没有临时需求变更；保留实验 A。M1/M2 已有 [组内评审记录](_bmad-output/planning-artifacts/m2-readiness-preflight.md)，不等同于教师签核。课程门槛见 [作业要求](docs/course-requirements.md)，其中旧进度栏待按当前证据统一更新。每个新的 BMAD 工作流使用新对话，技能在 AI 对话中调用，不是 PowerShell 命令。
 
@@ -87,17 +89,23 @@ node --test tests/tasks_page.test.cjs
 
 ## 团队与 AI 使用声明
 
-团队共四人，主要负责人为 **108Rocket** 与 **Vamsinger**，另外两人暂称 **组员 A**、**组员 B**。分工方案如下，真实姓名、学号及课程登记信息待补充。
+团队共四人，主要负责人为 **108Rocket** 与 **Vamsinger**，其余成员为 **rare** 和 **组员 B**。分工方案如下，真实姓名、学号及课程登记信息待补充。
 
 | 成员 | 主责与当前协作范围 |
 | --- | --- |
 | Vamsinger | 产品与交付统筹；需求、Story 和 Sprint；架构/ADR 与项目规则的评审裁决；组织并推进 16 个 Story 的模拟核心功能实现、自动化验证、独立复审及修复；人工业务验收、决策与证据整理、PR 核对和分支集成 |
 | 108Rocket | 技术与架构协作、环境及部署方案复核；协作产物和集成评审；真实 GPU 启用条件的后续核验 |
-| 组员 A | 交互与前端协作、浏览器人工 UX 验收、使用说明 |
+| rare | 负责 R4 浏览器体验复核、R8 使用说明，并为 R7 复盘提供界面使用反馈。[成员复核记录](docs/ux-review/README.md#成员复核记录)已登记日期，待补本人观察结果。 |
 | 组员 B | 独立验收与 NFR 证据汇总、实验 A 组织取证、复盘数据和安装复现 |
 
 Vamsinger 的主责根据本轮实际推进补充，包含双卡模拟观测、租约与启动、取消竞争、恢复和崩溃重放等原表未覆盖的工作。这里的“组织并推进”包括使用 Codex/BMAD 生成实现与测试、人工确认范围和取舍、安排独立复审及修复，不将 AI 生成的全部代码表述为个人手写。协作者的设计与评审贡献仍按其实际提交、评审和交付物归属记录；表中分工不代表其他成员已经完成全部职责。
 
 交付责任、早期安排与当前调整见 [四人任务分工方案](docs/team-allocation.md)。不使用预计百分比分配贡献，最终按可核验的提交、评审、人工决策与验收记录说明贡献。
+
+**rare 的个人贡献与 AI 使用记录（2026-12-01）**
+
+rare 确认了自己负责的角色和署名，并使用 Codex（GPT-6）协助完成浏览器复核、使用指南和复盘反馈。Codex 操作 Chrome 和 Edge 检查了任务提交、取消、回队及换号清屏，复现并修复了键盘取消后的焦点丢失问题。最终代码版本新增 5 项回归测试，全部 77 项页面测试通过。[焦点修复](https://github.com/108Rocket/LabQueue/commit/9e57df0a77f75d4b04c4bb78cac80934a131af16) · [刷新后保留焦点](https://github.com/108Rocket/LabQueue/commit/74dfda768414a1d04c27d0fb2fe9c00d4f9f9392)
+
+文档提交 `b3dc976` 收录了 R4 的 11 张脱敏截图、R8 的使用指南以及 R7 的界面反馈。[浏览器复核记录](docs/ux-review/README.md) · [使用指南](docs/user-guide.md) · [复盘反馈](retrospective.md#界面使用反馈) · [文档提交](https://github.com/108Rocket/LabQueue/commit/b3dc976f6485bff47029c121f0d3bb7fae190fd8)
 
 本项目的规划文档、模拟实现和测试由团队成员与 Codex/BMAD 协作完成；人工负责需求与范围确认、关键取舍、评审安排和验收判断。BMAD 版本固定为 6.12.1；具体 AI 模型名称、版本、日期及各阶段用途请按实际界面和工作记录补充。本仓库保留真实人工约束和决策，不填造实验数据、评审结论或 AI 拒绝次数。
