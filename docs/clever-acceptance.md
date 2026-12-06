@@ -20,7 +20,7 @@ Windows 25H2 build 26200，CPython 3.12.14，SQLite 3.53.1 临时库，两张稳
 | 01 / 13 | FR-02 · AD-2 · 1.2/2.2 | 回拨墙钟、反序返回回执、重启再提交 C → 序号与队位保持，C 排第三，开放一卡后 A 先领取 | S cross_group_positions_follow_commit_order_after_reverse_receipts_and_restart（重启先观察到监测失效，重新发布观测后才派发） |
 | 02 / 04 | FR-03/04 · AD-5 · 2.1/2.2 | 失效、过期、可见性未知 → 无新租约，本人可见相应原因 | D claim_uses_only_latest_valid_snapshot |
 | 02 / 05 | FR-03/04 · AD-3/5 · 2.1/2.2 | 有效观测后失效、恢复时两卡交换占用 → 唯一新领取在当前可用卡 | D claim_uses_only_latest_valid_snapshot |
-| 02 / 14 | FR-03/04/07 · AD-4/5/6 · 4.1/4.2/4.5 | 已领取后阻断、旧启动重试、核实后回队；另令取消先提交 → 保持原序与原因或保持已取消，旧恢复零写入 | D blocked_start_leaves_committed_state_untouched、requeue_while_observation_blocks_dispatch、cancel_commits_before_late_recovery |
+| 02 / 14 | FR-03/04/07 · AD-4/5/6 · 4.1/4.2/4.5 | 已领取后阻断、旧启动重试、核实后回队；另令取消先提交 → 保持原序与原因或保持已取消，旧恢复零写入 | D start_deadline_commit_order、blocked_start_leaves_committed_state_untouched、requeue_while_observation_blocks_dispatch、cancel_commits_before_late_recovery |
 | 02 / 15 | FR-02/04 · AD-2/3/5/6 · 4.2 | A 待回队、GPU 2 可用、B 先到写入入口 → B 因有早到待恢复者受阻，A 原序重领新卡 | D recover_competes_before_writer_entry、earlier_requeue_eligibility_blocks_later_claim |
 | 03 / 06 | FR-05 · AD-1/3/4 · 2.2/2.3/4.6 | 领取争同卡并重试 → 唯一当前租约，历史区间不重叠，重放后唯一启动 | D single_available_gpu_keeps_global_fifo_with_concurrent_claims、history_preserves_disjoint_intervals_and_unique_current_leases；R claim_crash_preserves_fifo |
 | 03 / 07 | FR-05/07 · AD-1/4 · 3.2 | 控制取消或启动先提交，再重放 → 取消胜则释放且零启动，启动胜则过截止点且唯一启动 | C admitted_cancel_start_commit_order_and_lost_receipt |
@@ -45,9 +45,11 @@ FR-01/08，AD-7，Story 1.3/3.1/3.2。在排队及已获租约两种状态下，
 
 1. 在本机从 `1df2862` 新建独立工作树。起始时无项目虚拟环境、node_modules 或 .tools。使用已有 Python 3.12.14 引导，Node 22.23.5、npm 10.9.9 通过当前终端 PATH 提供。这是新检出的安装记录，无法据此判定两位成员使用的物理机器是否不同。
 2. 执行 `./scripts/bootstrap.ps1 -PythonCommand <Python解释器路径>`。首次在 PyPI 构建后端元数据下载时超时；切换默认索引触发 --locked 拒绝。恢复原索引并在该终端设置 `$env:UV_HTTP_TIMEOUT='240'` 后重试成功。uv 0.13.0 安装锁定依赖，check_env 输出 PASS，npm ci 安装 100 包，BMAD 6.12.1 完成 core、bmm 和 29 个 Codex 技能初始化。安装器会重写部分 BMAD 配置与清单，该副作用只发生在安装工作树。
-3. 使用该工作树的解释器执行分支中的 [check_install.py](../scripts/check_install.py)。脚本以合成账号的随机临时密码和独立数据库启动一个 Uvicorn 进程，绑定 127.0.0.1。健康、登录、提交、本人列表和详情共五个 HTTP 响应均为 200，唯一任务处于 queued，队位为 1。数据库位于临时目录，退出后回收。该步骤为 HTTP 实测；浏览器人工 UX 由 A 记录。
+3. 使用该工作树的解释器执行分支中的 [check_install.py](../scripts/check_install.py)。脚本以合成账号的随机临时密码和独立数据库启动一个 Uvicorn 进程，绑定 127.0.0.1。健康、登录、提交、本人列表和详情共五个 HTTP 响应均为 200，唯一任务处于 queued，队位为 1。数据库位于临时目录，退出后回收。HTTP 实测与 [rare 的浏览器复核](ux-review/README.md)分别取证。
 
-在分支仓库根目录复现安装后的检查：
+2026-12-06 合并复核修订了烟测。它把已绑定的回环监听套接字交给唯一的 Uvicorn 子进程，显式指定临时数据库。设置 `WEB_CONCURRENCY=2` 和 `UVICORN_RELOAD=1` 后复测，仍只启动一个服务进程，五个 HTTP 检查全部通过，脚本结束后未遗留该进程。
+
+在仓库根目录复现安装后的检查。
 
 ```powershell
 . ./scripts/env.ps1

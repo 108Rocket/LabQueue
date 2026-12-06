@@ -3,40 +3,38 @@
 import os
 import secrets
 import socket
-import subprocess
-import sys
 import tempfile
 import time
+from multiprocessing import get_context
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
+import uvicorn
+
+from labqueue.app import create_app
+
+
+def serve(listener: socket.socket, database: Path, password: str) -> None:
+    os.environ["LABQUEUE_DEMO_A_PASSWORD"] = password
+    app = create_app(database)
+    server = uvicorn.Server(uvicorn.Config(app, workers=1, reload=False))
+    server.run(sockets=[listener])
 
 
 def check() -> None:
     with tempfile.TemporaryDirectory() as temp, socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-        listener.close()
         password = secrets.token_urlsafe()
-        env = dict(os.environ, LOCALAPPDATA=temp, HOME=temp, LABQUEUE_DEMO_A_PASSWORD=password)
-        server = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "labqueue.app:app",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-            ],
-            env=env,
-        )
+        database = Path(temp) / "private" / "labqueue.sqlite3"
+        server = get_context("spawn").Process(target=serve, args=(listener, database, password))
+        server.start()
+        listener.close()
         try:
             with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as http:
                 deadline = time.monotonic() + 30
-                while server.poll() is None:
+                while server.is_alive():
                     try:
                         http.get("/health").raise_for_status()
                         break
@@ -45,7 +43,7 @@ def check() -> None:
                             raise
                         time.sleep(0.1)
                 else:
-                    raise RuntimeError(f"Service exited during startup: {server.returncode}")
+                    raise RuntimeError(f"Service exited during startup: {server.exitcode}")
                 login = http.post(
                     "/api/session",
                     headers={"X-LabQueue-Request": "1"},
@@ -76,12 +74,16 @@ def check() -> None:
                     or row["status"] != "queued"
                 ):
                     raise RuntimeError("Fresh database did not return the submitted queue head")
-                if not any(Path(temp).rglob("labqueue.sqlite3")):
+                if not database.is_file():
                     raise RuntimeError("Expected an isolated database under the temporary profile")
                 print("PASS: login, submit, list and detail; queue position 1")
         finally:
             server.terminate()
-            server.wait(timeout=15)
+            server.join(timeout=15)
+            if server.is_alive():
+                server.kill()
+                server.join()
+            server.close()
 
 
 if __name__ == "__main__":
