@@ -259,6 +259,10 @@ def test_nfr02_read_and_cancel_matrix(database, account, forged, admitted):
                 assert response.status_code == (404 if account else 401)
             assert all(value not in response.text for value in (*markers, task, output_id))
             assert history(database, include_admission=True) == before
+            with closing(sqlite3.connect(database)) as db:
+                assert db.execute("SELECT * FROM task_outputs").fetchall() == [
+                    (output_id, task, markers[2])
+                ]
 
         owner = login(client)
         assert client.get(output, headers=owner).json() == {"text": markers[2]}

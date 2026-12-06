@@ -55,7 +55,7 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 
 最新独立复审针对 `453501a`：Python 305 项通过（含 12 项崩溃重放专项），页面 72 项通过；4 项临时变异对照单列。8 个进程场景的重复启动、同卡租约重叠、已取消任务启动计数均为零。详见 [Story 4.6 验收记录](_bmad-output/implementation-artifacts/spec-4-6-用崩溃重放验证一致性门槛.md) 与 [逐例证据](_bmad-output/implementation-artifacts/story-4-6-crash-replay.jsonl)。这些是该版本的独立复审结果，不表示每次阅读 README 时都重新运行过测试。
 
-**Story 完成不等于课程作业全部完成。** Epic 汇总仍为 `in-progress`；最终 GATE-01 至 GATE-04、NFR-02 汇总、浏览器人工 UX 复核、实验 A、真实决策数量与证据审计、复盘、安装复现和 M3/M4 交付记录仍需收尾。NFR-01 已有 Story 4.6 的跨重启模拟证据，最终验收应引用并核对其适用范围。真实 L20 属于另行启用的条件目标，不是当前模拟 Story 的已完成内容。
+Clever 的[综合验收与安装复现](docs/clever-acceptance.md)已记录 GATE-01 至 GATE-04 及两项 NFR 的本地模拟结果。课程实验 A 数据及最终交付仍待补齐。真实 L20 启用条件见 FR-09、AD-8 和 AC-12。
 
 rare 的[浏览器复核记录](docs/ux-review/README.md)收录操作步骤、截图、缺陷和回归结果。团队按[剩余任务清单](docs/remaining-tasks.md)收尾。协作者从 [交接文档](docs/collaborator-handoff.md) 领取任务，避免重复开发已完成的 Story。
 

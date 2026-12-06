@@ -1001,9 +1001,11 @@ test("只读详情刷新保留同一操作的焦点，操作消失时移到任�
     await refresh;
     assert.equal(page.document.activeElement, page.document.getElementById(control));
     const updated = page.refresh();
-    page.reply(2, { ...snapshot(true, "4", { can_cancel: false }), output_id });
+    const next = snapshot(true, "4", { can_cancel: control !== "cancel-task" });
+    if (control === "cancel-task") next.output_id = output_id;
+    page.reply(2, next);
     await updated;
-    assert.equal(page.document.activeElement.id, control === "cancel-task" ? "detail-task-status" : control);
+    assert.equal(page.document.activeElement, page.document.getElementById("detail-task-status"));
   }
 });
 

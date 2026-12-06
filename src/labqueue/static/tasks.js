@@ -406,14 +406,13 @@ async function refreshTasks() {
           || cancelControls.some(control => control.disabled || control.hidden)) {
         const focused = document.activeElement;
         const focusedId = detailId && document.hasFocus() && taskResults.contains(focused) && focused.id;
-        const focusedCancel = cancelControls.includes(focused);
         cancelControls = [];
         const cards = document.createDocumentFragment();
         for (const task of tasks ?? []) cards.append(taskCard(task, outputId));
         taskResults.replaceChildren(cards);
         taskResults.hidden = false;
         if (focusedId) {
-          const target = byId(focusedId) ?? (focusedCancel ? byId("detail-task-status") : null);
+          const target = byId(focusedId) ?? byId("detail-task-status");
           target?.focus();
         }
         displayedPending = signature;
