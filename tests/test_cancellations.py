@@ -224,6 +224,48 @@ def test_nonowners_anonymous_and_invalid_csrf_cannot_change_requests(database, a
         assert history(database) == before
 
 
+@pytest.mark.parametrize("account", ["demo-a-peer", "demo-b", None])
+@pytest.mark.parametrize("forged", [False, True], ids=["known-id", "claimed-owner"])
+@pytest.mark.parametrize("admitted", [False, True], ids=["queued", "leased"])
+def test_nfr02_read_and_cancel_matrix(database, account, forged, admitted):
+    """同一任务先验证四个负向响应，再由本人读取私有输出并实际取消。"""
+    markers = ("synthetic-private-name", "synthetic-private-command", "synthetic-private-log")
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        owner = login(client)
+        task = api_submit(client, owner, name=markers[0], command=markers[1])["task_id"]
+        if admitted:
+            publish(client, {GPU_1: "idle", GPU_2: "busy"})
+            assert client.app.state.claim_head().task_id == task
+        output_id = str(uuid4())
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("INSERT INTO task_outputs VALUES (?, ?, ?)", (output_id, task, markers[2]))
+        detail = f"/api/tasks/{task}"
+        output = f"{detail}/outputs/{output_id}"
+        cancel = command(task, uuid4())
+        client.cookies.clear()
+        actor = login(client, account) if account else {}
+        params = {}
+        if forged:
+            actor.update({"X-Owner-Id": "demo-a", "X-Group-Id": "group-a"})
+            params = {"owner_id": "demo-a", "group_id": "group-a"}
+
+        before = history(database, include_admission=True)
+        for method, path in (("GET", "/api/tasks"), ("GET", detail),
+                             ("GET", output), ("POST", cancel)):
+            response = client.request(method, path, headers=actor, params=params)
+            if account and path == "/api/tasks":
+                assert response.status_code == 200 and response.json()["tasks"] == []
+            else:
+                assert response.status_code == (404 if account else 401)
+            assert all(value not in response.text for value in (*markers, task, output_id))
+            assert history(database, include_admission=True) == before
+
+        owner = login(client)
+        assert client.get(output, headers=owner).json() == {"text": markers[2]}
+        assert client.post(cancel, headers=owner).json()["state"] == "cancelled"
+        assert_view(client, owner, task, "cancelled", False)
+
+
 def test_pending_id_validation_matches_detail_and_commands(database):
     with TestClient(create_app(database), base_url=BASE_URL) as client:
         owner = login(client)

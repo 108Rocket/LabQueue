@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-04",
+  "product_baseline": "1df2862595d174a732eb93ebe30778f3105ebdeb",
+  "tests_tree": "acd943bd194235225b62d2359832a7b4ede845bf",
+  "python": {
+    "tests": 317,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "seconds_junit": 504.526,
+    "by_module": {
+      "tests.test_cancellations": 71,
+      "tests.test_crash_replay": 12,
+      "tests.test_dispatch": 162,
+      "tests.test_submissions": 72
+    }
+  },
+  "nfr02_cases_passed": [
+    "test_nfr02_read_and_cancel_matrix[queued-known-id-demo-a-peer]",
+    "test_nfr02_read_and_cancel_matrix[queued-known-id-demo-b]",
+    "test_nfr02_read_and_cancel_matrix[queued-known-id-None]",
+    "test_nfr02_read_and_cancel_matrix[queued-claimed-owner-demo-a-peer]",
+    "test_nfr02_read_and_cancel_matrix[queued-claimed-owner-demo-b]",
+    "test_nfr02_read_and_cancel_matrix[queued-claimed-owner-None]",
+    "test_nfr02_read_and_cancel_matrix[leased-known-id-demo-a-peer]",
+    "test_nfr02_read_and_cancel_matrix[leased-known-id-demo-b]",
+    "test_nfr02_read_and_cancel_matrix[leased-known-id-None]",
+    "test_nfr02_read_and_cancel_matrix[leased-claimed-owner-demo-a-peer]",
+    "test_nfr02_read_and_cancel_matrix[leased-claimed-owner-demo-b]",
+    "test_nfr02_read_and_cancel_matrix[leased-claimed-owner-None]"
+  ],
+  "node": {
+    "tests": 72,
+    "pass": 72,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0
+  }
+}
