@@ -1,0 +1,48 @@
+{
+  "lane": "Y",
+  "task": "D",
+  "stage": "first-delivery-preserved-awaiting-common-external-review",
+  "thread_id": "01a24fb7-ea5e-7913-a4f3-d2891dca920a",
+  "thread_url": "codex://threads/01a24fb7-ea5e-7913-a4f3-d2891dca920a",
+  "baseline_commit": "c48eda749d0a904656a728543f802e4dc0bb46ac",
+  "first_delivery_commit": "dee6b5a8cd491649433766c384a902955af7b903",
+  "captured_at": "2026-12-07T17:25:43.079671+08:00",
+  "first_interaction_started_at": "2026-12-07T16:56:24+08:00",
+  "explicit_implementation_request_started_at": "2026-12-07T16:57:57+08:00",
+  "first_delivery_completed_at": "2026-12-07T17:07:29+08:00",
+  "interaction_rounds_observed": 2,
+  "round_breakdown": {
+    "attachment_only_clarification": 1,
+    "explicit_implementation_request": 1
+  },
+  "wall_elapsed_seconds_including_dispatch_clarification": 665,
+  "implementation_turn_elapsed_seconds": 572,
+  "timing_limit": "Thread timestamps; not a measurement of active human effort or planning person-time.",
+  "developer_checks": {
+    "python_passed": 34,
+    "node_passed": 8,
+    "ruff": "passed after pre-delivery line-length fix",
+    "dependency_warning_count": 1
+  },
+  "review_status": "not performed; self-tests do not establish first external review pass",
+  "model": {
+    "user_declared": "GPT6-Astra / high",
+    "implementation_agent_disclosure": "Codex based on GPT-6; exact model and reasoning not supplied to agent",
+    "ui_capture": "not provided to coordinator",
+    "subagents_reported": "none"
+  },
+  "context_observation": "Visible execution records are within Y; no observed read of planning/control/history or network project answers. This does not certify all automatic host context.",
+  "metrics_note": "Retain both rounds, including attachment-only clarification. No external-review pass rate, rule/ADR count or rework count assigned yet.",
+  "changed_file_hashes": {
+    "FIRST_DELIVERY.md": "12ff08a27858b4cb458f030649ea6910399ba7e0ef20eb8fe75b13863a310745",
+    "scripts/test.ps1": "3b49bda3b9a4149ffbc0b2d11ff8af022ba5fd70fab0e471779c35b20d568211",
+    "src/labqueue/app.py": "369017e9a0bea07079b03aff9c74406eb7ae926d73b67d107876faab345d9b7c",
+    "src/labqueue/submissions.py": "1be6ec63a7288e9e7602adc35b29293ac7c6fa16ba8e98fa0ee3d55f10339642",
+    "tests/test_task_details.py": "04128c9a7f1a2aacb431c96d324eca0838053a72640319dc0f59d403935e87aa"
+  },
+  "source_archive_sha256": "1cc57250476b4bb605fa06f364494d9f28080ffb01e57a03590f9d72ea9e8321",
+  "chat_export_sha256": "d6f69f2808584308e8c98c105c4c9d8c491c55b279b9214ead145391610a4629",
+  "tests_rerun_by_coordinator": false,
+  "feature_files_changed_by_coordinator": false,
+  "pushed": false
+}

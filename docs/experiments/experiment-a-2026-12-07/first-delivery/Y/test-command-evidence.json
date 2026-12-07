@@ -1,0 +1,38 @@
+[
+  {
+    "turn_id": "01a24fb9-5cda-7c51-bfb4-7d858143f891",
+    "command": "\"C:\\\\Users\\\\Administrator\\\\.cache\\\\codex-runtimes\\\\codex-primary-runtime\\\\dependencies\\\\native\\\\powershell\\\\pwsh.exe\" -Command \".\\\\.venv\\\\Scripts\\\\python.exe -m ruff check src tests\"",
+    "exitCode": 1,
+    "output": {
+      "text": "E501 Line too long (102 > 100)\n   --> tests\\test_task_details.py:145:101\n    |\n144 | @pytest.mark.parametrize(\"clock_delta\", [0, -3600, 3600])\n145 | def test_order_survives_equal_or_changed_clock_replay_and_restart(database, monkeypatch, clock_delta):\n    |                                                                                                     ^^\n146 |     start = datetime(2026, 12, 7, tzinfo=UTC)\n147 |     times = iter((start, start + timedelta(seconds=clock_delta), start - timedelta(days=1)))\n    |\n\nFound 1 error.\n",
+      "truncated": false
+    }
+  },
+  {
+    "turn_id": "01a24fb9-5cda-7c51-bfb4-7d858143f891",
+    "command": "\"C:\\\\Users\\\\Administrator\\\\.cache\\\\codex-runtimes\\\\codex-primary-runtime\\\\dependencies\\\\native\\\\powershell\\\\pwsh.exe\" -Command '$testRoot = Join-Path (Get-Location).Path '\"'.pytest_cache\\\\private-task-tests'; New-Item -ItemType Directory -Path \"'$testRoot -Force | Out-Null; $testAcl = Get-Acl -LiteralPath $testRoot; $testAcl.SetAccessRuleProtection($true, $false); $testOwner = [Security.Principal.WindowsIdentity]::GetCurrent().User; $testAcl.SetOwner($testOwner); foreach ($testSid in @($testOwner.Value, '\"'S-1-5-18', 'S-1-5-32-544')) { \"'$testRule = [Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($testSid), '\"'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'); \"'$testAcl.AddAccessRule($testRule) }; Set-Acl -LiteralPath $testRoot -AclObject $testAcl; .'\"\\\\.venv\\\\Scripts\\\\python.exe --version; .\\\\.venv\\\\Scripts\\\\python.exe -m pytest tests --basetemp \\\"\"'$testRoot'\"\\\\run-1\\\" -q\"",
+    "exitCode": 0,
+    "output": {
+      "text": "Python 3.12.14\r\n..................................                                       [100%]\r\n============================== warnings summary ===============================\r\n.venv\\Lib\\site-packages\\fastapi\\testclient.py:1\r\n  E:\\LabQueue-Experiment-A\\prep-20261206\\Y\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\r\n    from starlette.testclient import TestClient as TestClient  # noqa\r\n\r\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\r\n34 passed, 1 warning in 20.12s\r\n",
+      "truncated": false
+    }
+  },
+  {
+    "turn_id": "01a24fb9-5cda-7c51-bfb4-7d858143f891",
+    "command": "\"C:\\\\Users\\\\Administrator\\\\.cache\\\\codex-runtimes\\\\codex-primary-runtime\\\\dependencies\\\\native\\\\powershell\\\\pwsh.exe\" -Command 'node --test tests/submission_page.test.cjs'",
+    "exitCode": 0,
+    "output": {
+      "text": "✔ 同键提交已确认后，迟到的核对 404 不能显示仍无法确认 (5.3195ms)\n✔ 同键核对成功后迟到的提交超时不能恢复重试 (3.1149ms)\n✔ 旧页核对携带页面会话凭证，拒绝后保留待核对键 (1.0731ms)\n✔ 回执超时后只读核对及手动重试复用原提交 (2.4809ms)\n✔ 新提交成功后刷新仍可找回另一条未确认的原键 (1.9979ms)\n✔ 旧回执不会显示在新核对键旁 (0.7002ms)\n✔ 禁用存储时仍可提交，冲突拒绝后结束手动重试 (0.9224ms)\n✔ 数值显存空白由输入约束拦截，非正数错误显示在显存字段旁 (0.7576ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 113.4408\n",
+      "truncated": false
+    }
+  },
+  {
+    "turn_id": "01a24fb9-5cda-7c51-bfb4-7d858143f891",
+    "command": "\"C:\\\\Users\\\\Administrator\\\\.cache\\\\codex-runtimes\\\\codex-primary-runtime\\\\dependencies\\\\native\\\\powershell\\\\pwsh.exe\" -Command \".\\\\scripts\\\\test.ps1\"",
+    "exitCode": 0,
+    "output": {
+      "text": "Isolated test artifacts: E:\\LabQueue-Experiment-A\\prep-20261206\\Y\\.pytest_cache\\task-tests-597e3e631484451fb5a07213a9b45e5f\r\n..................................                                       [100%]\r\n============================== warnings summary ===============================\r\n.venv\\Lib\\site-packages\\fastapi\\testclient.py:1\r\n  E:\\LabQueue-Experiment-A\\prep-20261206\\Y\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\r\n    from starlette.testclient import TestClient as TestClient  # noqa\r\n\r\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\r\n34 passed, 1 warning in 19.05s\r\n✔ 同键提交已确认后，迟到的核对 404 不能显示仍无法确认 (2.7193ms)\n✔ 同键核对成功后迟到的提交超时不能恢复重试 (1.2392ms)\n✔ 旧页核对携带页面会话凭证，拒绝后保留待核对键 (0.8637ms)\n✔ 回执超时后只读核对及手动重试复用原提交 (1.0256ms)\n✔ 新提交成功后刷新仍可找回另一条未确认的原键 (1.3783ms)\n✔ 旧回执不会显示在新核对键旁 (0.7188ms)\n✔ 禁用存储时仍可提交，冲突拒绝后结束手动重试 (1.3379ms)\n✔ 数值显存空白由输入约束拦截，非正数错误显示在显存字段旁 (0.7666ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 90.6299\nAll checks passed!\n",
+      "truncated": false
+    }
+  }
+]

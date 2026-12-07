@@ -1,0 +1,61 @@
+{
+  "lane": "X",
+  "task": "L",
+  "stage": "first-delivery-preserved-awaiting-common-external-review",
+  "thread_id": "01a24fff-05bd-7402-9ff3-d94f58cf9750",
+  "thread_url": "codex://threads/01a24fff-05bd-7402-9ff3-d94f58cf9750",
+  "baseline_commit": "d03f4c25ef10af7ba38a21007fd83762341b8517",
+  "first_delivery_commit": "23ab352f6f3839b4b8bf88eebfeb8bc4e89d6c4e",
+  "captured_at": "2026-12-07T20:50:00.005639+08:00",
+  "first_interaction_started_at": "2026-12-07T18:14:04+08:00",
+  "recovery_implementation_started_at": "2026-12-07T18:20:00+08:00",
+  "first_delivery_completed_at": "2026-12-07T18:29:19+08:00",
+  "interaction_rounds_observed": 2,
+  "round_breakdown": {
+    "initial_uv_launch_failure": 1,
+    "environment_recovery_and_implementation": 1
+  },
+  "wall_elapsed_seconds_including_launch_and_wait": 915,
+  "recovery_implementation_turn_elapsed_seconds": 559,
+  "timing_limit": "Thread wall timestamps, not active human effort; includes waiting before recovery.",
+  "developer_checks": {
+    "initial_python_passed": 35,
+    "final_python_passed": 39,
+    "node_passed": 8,
+    "ruff": "passed after pre-delivery formatting fixes",
+    "dependency_warning_count": 1
+  },
+  "internal_review": {
+    "reported_findings": 5,
+    "reported_resolved": 5,
+    "occurred_before_first_delivery": true,
+    "external_first_review": false
+  },
+  "model": {
+    "user_declared": "GPT6-Astra / high",
+    "agent_disclosure": "exact model and reasoning not provided",
+    "subagents_reported": [
+      "read-only investigation",
+      "Blind Hunter internal review"
+    ],
+    "subagent_settings": "reported inherited, no model override; exact runtime identities unavailable",
+    "ui_capture": "not provided to coordinator"
+  },
+  "review_status": "not performed; BMAD internal review does not establish external first-review pass",
+  "context_note": "Assigned X planning read as intended; no independent verification of all automatic host context.",
+  "metrics_note": "Keep both human rounds and startup failure. Internal pre-delivery fixes are not post-completion rework. No external pass/rule/ADR/rework score assigned.",
+  "changed_file_hashes": {
+    "README.md": "a04e6129f6d2bd9cbb87edc45eee80844863a9b8753b44692a77814c12155f45",
+    "_bmad-output/implementation-artifacts/execution-record.md": "5772944691aedb20d47b4f3c1adb576d2655a89976860482eee22c25e1e1ab0f",
+    "_bmad-output/implementation-artifacts/internal-review.md": "36911699ddb99a8cdc8fccdcca11c9e95e8d719947e002cccd56250464ebc184",
+    "_bmad-output/implementation-artifacts/spec-own-task-list.md": "188b4a2e9427e282ac71bf9d1c8ab8d3c56c7a8e1a2e67228c2d243714f28878",
+    "src/labqueue/app.py": "45cfbd00b092eb4817d99f1120fd3676b36b0ab200de7bd10480642fddb36067",
+    "src/labqueue/submissions.py": "72957cf0918c6d71beb6eac6992fc83e87142cccc7581e2776dcaa0686d5443a",
+    "tests/test_task_list.py": "3f2f72dd5a5efe24e8f2faef096f133492a6b368d5de561c433d2e91232cf658"
+  },
+  "source_archive_sha256": "229ed6278c8f89969aa668d84e27fbe50f56ed7c0131f7ee870a315853e394a9",
+  "chat_export_sha256": "6b5b53a80f0c114af6742722dba30791983f9c3d37858932897b6f58d2d2628c",
+  "tests_rerun_by_coordinator": false,
+  "feature_files_changed_by_coordinator": false,
+  "pushed": false
+}

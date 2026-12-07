@@ -1,0 +1,1 @@
+﻿lane,timestamp,host_os,app_version,model_id,model_version,reasoning_effort,service_tier,subagent_model,skills_loaded,instructions_loaded,memory_or_retrieval,connectors,cwd,database_path,input_manifest_sha256,evidence_ref

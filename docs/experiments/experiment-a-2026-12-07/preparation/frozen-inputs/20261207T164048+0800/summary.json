@@ -1,0 +1,59 @@
+{
+  "purpose": "assigned input snapshot, not experiment execution or acceptance",
+  "created_at": "2026-12-07T16:40:49.983333+08:00",
+  "source_baseline": "a5509b11bdcaa7f16796ef59fa459cebd5defe00",
+  "input_stage": "frozen; runtime chat checks pending",
+  "manifest_directory": "E:\\LabQueue-Experiment-A\\prep-20261206\\control\\frozen-inputs\\20261207T164048+0800",
+  "input_counts": {
+    "X": 48,
+    "Y": 20
+  },
+  "common_historical_files": 18,
+  "common_historical_sha256": "9db017d9d91783c7cc5759c03af5995166b003699a4fed43b948d1c07ea7da5f",
+  "source_and_original_tests_unchanged": true,
+  "prepared_planning_and_tools_unchanged_except_story_assignment": true,
+  "cross_lane_input_hardlinks": 0,
+  "allowed_changes_from_preparation": [
+    "same neutral README",
+    "L/D natural-language requirements",
+    "X story task assignment"
+  ],
+  "initial_commits": {
+    "X": "d03f4c25ef10af7ba38a21007fd83762341b8517",
+    "Y": "c48eda749d0a904656a728543f802e4dc0bb46ac"
+  },
+  "git_remote_configured": false,
+  "git_worktrees_clean": true,
+  "formal_run_started": false,
+  "model_record_source": "user declaration; per-chat setting capture pending",
+  "runtime_context_verified": false,
+  "prior_baseline_test_evidence": {
+    "X": {
+      "path": "E:\\LabQueue-Experiment-A\\prep-20261206\\control\\X-checks.json",
+      "sha256": "5cbec5780ce898eeadbd57769255fd6fde85415d72a368d04b897d1d2b84cc49",
+      "rerun_this_step": false
+    },
+    "Y": {
+      "path": "E:\\LabQueue-Experiment-A\\prep-20261206\\control\\Y-checks.json",
+      "sha256": "7671999fe0feda3b31b662273f9ea09fb1b8801468b19245c0bd675edb708e9a",
+      "rerun_this_step": false
+    }
+  },
+  "files": {
+    "X-inputs.csv": "f33e9cde336c6e49345383032ac73ee7b92c0639d78c8d1f1bbde3121efb1d73",
+    "Y-inputs.csv": "62eb57234ce1c6ce393007a4b3f7287e07502eee11074f5408d1a2649f18d2ba"
+  },
+  "control_files": {
+    "preregistration.json": "ed4ca6088e164f194ed99abf4b22ff3f46b62b080ac4991238f778a4d23ca20b",
+    "runbook.md": "a6bd97c76bfcd65645e9602101a0dc9885034d803f9ed9de792f4ee79f501f69",
+    "inputs.md": "f2dfedd87aeae5255fc783af22d1d3c308189b68e0b7c73cf6e2f3a82fb36021",
+    "PREPARATION-REPORT.md": "d60ad1e6f3b3fc7688ffc6e2b1c42aab0a1f611a2cb83f93f2b33ff5eaafa34c",
+    "review-rubric.md": "cf24766af29c50c0cde8f44fec601313cc8929db1c499afa6f42aeac33ecd2d0",
+    "requirements/L.md": "f75d3801d61208f649641777b7a33581bfd62e1e7db88686e1ea910eb7632485",
+    "requirements/D.md": "8cc482cc9cddf953361a86bd0c1ca7a84ad164d381c93e09d84fbcbdfe65810d",
+    "prompts/X-L.md": "54765e1639677955b988e833b7c46762c6f3ffd2cf1c8b311b48966179c76e58",
+    "prompts/Y-D.md": "87e30ac960f2531d55da5171f343e7d23006519a74b27e6aef4c3055504f6012",
+    "decision-log.md": "9ad2c11b785eeea426dcfa64c623a3df5b012de77fb928d83cdfa5f0644d88b8",
+    "isolation-report.md": "16174e6deb6cc0f79e59e3c22b36220cd7f372c4795d492de9a5e4c2e2fba9d9"
+  }
+}

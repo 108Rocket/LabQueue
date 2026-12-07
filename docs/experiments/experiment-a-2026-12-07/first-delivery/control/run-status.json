@@ -1,0 +1,12 @@
+{
+  "updated_at": "2026-12-07T20:50:00.009701+08:00",
+  "formal_run_started": true,
+  "formal_date_Asia_Shanghai": "2026-12-07",
+  "Y": "first delivery captured; external review pending",
+  "X": "first delivery captured; external review pending",
+  "Y_receipt": "evidence/Y-first-delivery/receipt.json",
+  "frozen_registration_note": "preregistration.json and INPUT-FREEZE.json describe pre-run input snapshot; actual progress is recorded here.",
+  "X_receipt": "evidence/X-first-delivery/receipt.json",
+  "next_step": "Common external first review of both frozen commits, before any further fixes.",
+  "same_calendar_day_by_thread_timestamps": true
+}

@@ -1,0 +1,59 @@
+{
+  "scope": "archive integrity only; no application tests or independent first review performed",
+  "lanes": {
+    "X": {
+      "files_checked": 48,
+      "exact_byte_matches": 44,
+      "line_ending_only_differences": [
+        {
+          "path": "README.md",
+          "git_archive_sha256": "a9d398226b005330c9b70e6ac002f22c1041c231db3a8382c894f283e44d9356",
+          "frozen_worktree_sha256": "6e020cce2fc550ba3b2254320f507c93fb9022a6050c5eec03803e28f4298265",
+          "archive_to_frozen_conversion": "LF_to_CRLF"
+        },
+        {
+          "path": "REQUIREMENT.md",
+          "git_archive_sha256": "46ca49e5823d01a26610b9b48fedfc11330889ac67b3b3312cfcf16cd0598e10",
+          "frozen_worktree_sha256": "f75d3801d61208f649641777b7a33581bfd62e1e7db88686e1ea910eb7632485",
+          "archive_to_frozen_conversion": "LF_to_CRLF"
+        },
+        {
+          "path": "_bmad-output/planning-artifacts/story-query.md",
+          "git_archive_sha256": "0db64869d7bc1c1c2f9ba9e08507723f3200fa4963c320b2cb88f98e2b72b4cb",
+          "frozen_worktree_sha256": "28a12b959de49c8e7c810581edfad49255eca7f3cebfcd7108403c021f780c43",
+          "archive_to_frozen_conversion": "LF_to_CRLF"
+        },
+        {
+          "path": "scripts/env.ps1",
+          "git_archive_sha256": "7b12bf614fc16804c79f016e030f2e64e85cde7ef377f7489cb53793b4625f0a",
+          "frozen_worktree_sha256": "f564a6162e786b46a8850b814d60bdb83f8b4a77ef50ffb0f08a933a6af5054b",
+          "archive_to_frozen_conversion": "CRLF_to_LF"
+        }
+      ]
+    },
+    "Y": {
+      "files_checked": 20,
+      "exact_byte_matches": 17,
+      "line_ending_only_differences": [
+        {
+          "path": "README.md",
+          "git_archive_sha256": "a9d398226b005330c9b70e6ac002f22c1041c231db3a8382c894f283e44d9356",
+          "frozen_worktree_sha256": "6e020cce2fc550ba3b2254320f507c93fb9022a6050c5eec03803e28f4298265",
+          "archive_to_frozen_conversion": "LF_to_CRLF"
+        },
+        {
+          "path": "REQUIREMENT.md",
+          "git_archive_sha256": "232f6370479fa7dda20c5455b3ea937d7046986b3b40d084e37c74ef1c41310b",
+          "frozen_worktree_sha256": "8cc482cc9cddf953361a86bd0c1ca7a84ad164d381c93e09d84fbcbdfe65810d",
+          "archive_to_frozen_conversion": "LF_to_CRLF"
+        },
+        {
+          "path": "scripts/env.ps1",
+          "git_archive_sha256": "7b12bf614fc16804c79f016e030f2e64e85cde7ef377f7489cb53793b4625f0a",
+          "frozen_worktree_sha256": "f564a6162e786b46a8850b814d60bdb83f8b4a77ef50ffb0f08a933a6af5054b",
+          "archive_to_frozen_conversion": "CRLF_to_LF"
+        }
+      ]
+    }
+  }
+}

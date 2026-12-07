@@ -4,7 +4,9 @@
 
 当前已实现本地双卡模拟：可信身份提交、跨组全局 FIFO 排队、本人任务与私有输出、模拟观测和单卡租约、启动与终态、取消竞争及故障恢复。显存可以未知，任务命令仅作为数据保存，未执行真实 GPU 作业。
 
-**2026-12-04 · Clever 分支交付**　PR #20 已合入主线。基于该提交的 14 项模拟验收条件、两项 NFR、真实取消接口及 Windows 安装记录见[综合验收报告](docs/clever-acceptance.md)。BMAD 的 Git 与 Sprint 取证见[项目复盘](retrospective.md)。[实验 A 方案](docs/experiment-a.md)已提交，尚待 Vamsinger 操作两条路径。
+**2026-12-04 · Clever 分支交付**　PR #20 已合入主线。基于该提交的 14 项模拟验收条件、两项 NFR、真实取消接口及 Windows 安装记录见[综合验收报告](docs/clever-acceptance.md)。BMAD 的 Git 与 Sprint 取证见[项目复盘](retrospective.md)。
+
+**2026-12-07 · 实验 A 首次交付归档**　Vamsinger 已完成两路首次交付，[源码、会话与统一首审材料](docs/experiments/experiment-a-2026-12-07/README.md)已归档。[实验 A 方案](docs/experiment-a.md)已同步实际安排，外部首审、指标统计及结论待完成。
 
 ## 本地启动
 
