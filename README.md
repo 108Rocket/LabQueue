@@ -57,9 +57,9 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 
 最新独立复审针对 `453501a`：Python 305 项通过（含 12 项崩溃重放专项），页面 72 项通过；4 项临时变异对照单列。8 个进程场景的重复启动、同卡租约重叠、已取消任务启动计数均为零。详见 [Story 4.6 验收记录](_bmad-output/implementation-artifacts/spec-4-6-用崩溃重放验证一致性门槛.md) 与 [逐例证据](_bmad-output/implementation-artifacts/story-4-6-crash-replay.jsonl)。这些是该版本的独立复审结果，不表示每次阅读 README 时都重新运行过测试。
 
-Clever 的[综合验收与安装复现](docs/clever-acceptance.md)已记录 GATE-01 至 GATE-04 及两项 NFR 的本地模拟结果。课程实验 A 数据及最终交付仍待补齐。真实 L20 启用条件见 FR-09、AD-8 和 AC-12。
+Clever 的[综合验收与安装复现](docs/clever-acceptance.md)已记录 GATE-01 至 GATE-04 及两项 NFR 的本地模拟结果。实验 A 两路已于 2026-12-07 首次交付并归档，待按共同标准做外部首审。真实 L20 启用条件见 FR-09、AD-8 和 AC-12。[实验 A 归档](docs/experiments/experiment-a-2026-12-07/README.md)
 
-rare 的[浏览器复核记录](docs/ux-review/README.md)收录操作步骤、截图、缺陷和回归结果。团队按[剩余任务清单](docs/remaining-tasks.md)收尾。协作者从 [交接文档](docs/collaborator-handoff.md) 领取任务，避免重复开发已完成的 Story。
+rare 的[浏览器复核记录](docs/ux-review/README.md)收录操作步骤、截图、缺陷和回归结果。当前任务领取、回执和复核状态统一见[课程收尾进度](docs/course-closeout-status.md)。[历史交接记录](docs/remaining-tasks.md)
 
 作业仅通过 GitHub 仓库交付。不汇报、不录屏、不做实验 B，也没有临时需求变更；保留实验 A。M1/M2 已有 [组内评审记录](_bmad-output/planning-artifacts/m2-readiness-preflight.md)，不等同于教师签核。课程门槛见 [作业要求](docs/course-requirements.md)，其中旧进度栏待按当前证据统一更新。每个新的 BMAD 工作流使用新对话，技能在 AI 对话中调用，不是 PowerShell 命令。
 
