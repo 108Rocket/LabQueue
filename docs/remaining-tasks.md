@@ -1,4 +1,10 @@
-# LabQueue 剩余任务与交付检查表
+# LabQueue 收尾入口与历史交接记录
+
+2026-12-08 核对。4 个 Epic 下的 16 个模拟 Story 已实现，Sprint 条目均为 `done`。实验 A 的 X、Y 两路已于 2026-12-07 首次交付，现已归档，待按共同标准做外部首审。当前领取、复核和合入进度见[课程收尾进度](course-closeout-status.md)。[Sprint 状态](../_bmad-output/implementation-artifacts/sprint-status.yaml) · [实验 A 归档](experiments/experiment-a-2026-12-07/README.md)
+
+教程补充草稿中的 T0–T10 是 2026-12-07 的历史规划。下方 R1–R10 保留 2026-12-01 至 2026-12-04 的原记录。当前实验安排和完成状态以收尾进度表及归档为准。[补充材料接收清单](closeout/intake.md)
+
+## 历史交接记录 · 2026-12-01 至 2026-12-04
 
 2026-12-04 分支更新：R1 已合入 `main@1df2862`。Clever 提交了 [R2/R3 综合验收与 R8 安装复现](clever-acceptance.md)、[R5 实验预注册](experiment-a.md)、[R6 决策抽核与 R7 复盘证据](../retrospective.md)。R5 两路操作、团队复核与最终里程碑仍待记录。以下是 12 月 1 日的交接基线。
 
