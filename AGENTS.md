@@ -10,7 +10,7 @@
 ## Coursework workflow
 
 - Read `docs/course-requirements.md` and `_bmad-output/project-context.md` before planning or implementation.
-- The current app is an environment scaffold. M1 and M2 have not passed; do not claim the queue, GPU monitor or executor exists.
+- The two-card simulator covers all 16 planned stories. M1 and M2 passed internal review. Course signoff is recorded only when independently confirmed. Real GPU monitoring and execution remain disabled under AD-8.
 - Installed BMAD skills live in `.agents/skills`. Run each workflow in a new chat. Match the actual installed skill names rather than assuming old aliases exist.
 - On Windows, dot-source `scripts/env.ps1` in the shell that executes BMAD scripts to make project-local `uv` available. Alternatively call `.tools/python/bin/uv.exe` explicitly. Do not modify the global PATH to satisfy a single project.
 - Preserve BMAD installation files. Put durable team overrides in `_bmad/custom/`; personal `*.user.toml` files are ignored. Keep `uv.lock` and `package-lock.json` committed.

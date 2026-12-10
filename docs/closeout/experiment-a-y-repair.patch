@@ -1,0 +1,17 @@
+--- a/src/labqueue/submissions.py
++++ b/src/labqueue/submissions.py
+@@ -45,2 +45,3 @@
+     command: str
++    snapshot_version: int
+     queue_position: Annotated[int, Field(ge=1)]
+@@ -133,2 +134,4 @@
+                           t.enqueue_seq, t.queued_at,
++                          (SELECT snapshot_version FROM queue_state WHERE id = 1)
++                              AS snapshot_version,
+                           (SELECT count(*) FROM tasks AS queued
+--- a/tests/test_task_details.py
++++ b/tests/test_task_details.py
+@@ -88,2 +88,3 @@
+             "command": body["command"],
++            "snapshot_version": 2,
+             "queue_position": position,

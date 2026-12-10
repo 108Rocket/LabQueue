@@ -1,6 +1,6 @@
 # BMAD 作业要求与流程
 
-2026-12-04 交付入口：[Clever 综合验收与安装复现](clever-acceptance.md)、[实验 A 取证方案](experiment-a.md)、[项目复盘与决策抽核](../retrospective.md)。下方“当前状态”列保留课程规划阶段的记录。
+2026-12-10 交付核对见[队长收尾检查](closeout/final-delivery.md)、[Clever 综合验收与安装复现](clever-acceptance.md)、[实验 A 结果](closeout/experiment-a-results.md)和[项目复盘](../retrospective.md)。下表保留课程规划阶段的历史记录。
 
 依据用户提供的 `BMAD讲义+作业.pptx` 第 31–39 页和用户确认的交付范围整理。LabQueue 的具体技术方案仍需人工评审。
 

@@ -46,6 +46,8 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 
 ## 当前进度与交付边界
 
+十类课程产物、候选版本验证及 M1–M4 证据汇总见[队长收尾检查](docs/closeout/final-delivery.md)。
+
 截至 2026-12-01，`codex/story-4-6@c4070e9` 的 [Sprint 状态](_bmad-output/implementation-artifacts/sprint-status.yaml) 中，4 个 Epic 下的 **16 个 Story 均为 done**。Story 4.6 已独立复审，并于同日通过 [PR #20](https://github.com/108Rocket/LabQueue/pull/20) 合入 `main@1df2862`。
 
 | 已完成的 Story | 模拟功能与验收范围 |
@@ -57,7 +59,7 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 
 最新独立复审针对 `453501a`：Python 305 项通过（含 12 项崩溃重放专项），页面 72 项通过；4 项临时变异对照单列。8 个进程场景的重复启动、同卡租约重叠、已取消任务启动计数均为零。详见 [Story 4.6 验收记录](_bmad-output/implementation-artifacts/spec-4-6-用崩溃重放验证一致性门槛.md) 与 [逐例证据](_bmad-output/implementation-artifacts/story-4-6-crash-replay.jsonl)。这些是该版本的独立复审结果，不表示每次阅读 README 时都重新运行过测试。
 
-Clever 的[综合验收与安装复现](docs/clever-acceptance.md)已记录 GATE-01 至 GATE-04 及两项 NFR 的本地模拟结果。实验 A 两路已于 2026-12-07 首次交付并归档，待按共同标准做外部首审。真实 L20 启用条件见 FR-09、AD-8 和 AC-12。[实验 A 归档](docs/experiments/experiment-a-2026-12-07/README.md)
+Clever 的[综合验收与安装复现](docs/clever-acceptance.md)覆盖 GATE-01 至 GATE-04 和两项 NFR。实验 A 的 X 首审通过，Y 首审发现详情缺少快照版本，队长在独立修复副本中补齐后实测通过。真实 L20 启用条件见 FR-09、AD-8 和 AC-12。[实验 A 首交归档](docs/experiments/experiment-a-2026-12-07/README.md) · [实验 A 结果](docs/closeout/experiment-a-results.md)
 
 rare 的[浏览器复核记录](docs/ux-review/README.md)收录操作步骤、截图、缺陷和回归结果。当前任务领取、回执和复核状态统一见[课程收尾进度](docs/course-closeout-status.md)。[历史交接记录](docs/remaining-tasks.md)
 
