@@ -7,7 +7,7 @@ architecture_reviewed: false
 
 # LabQueue 项目上下文
 
-本文件记录供后续 BMAD 工作流使用的实现约束。规则依据当前 PRD 的 FR/NFR、架构 AD-1 至 AD-8、4 个 Epic／16 个 Story 草案及 D-005 至 D-011。M1/M2 已通过[组内评审](planning-artifacts/m2-readiness-preflight.md#m1m2-组内评审记录)，项目成员已确认进入 M3，不等于课程签核。Story 1.1 已通过 Windows 本地模拟验收；完整模拟验收待完成。
+本文件记录供后续 BMAD 工作流使用的实现约束。规则依据 PRD 的 FR/NFR、架构 AD-1 至 AD-8、4 个 Epic 的 16 个 Story 和 D-005 至 D-011。M1/M2 已通过[组内评审](planning-artifacts/m2-readiness-preflight.md#m1m2-组内评审记录)。全部模拟 Story 已实现，GATE-01 至 GATE-04 及两项 NFR 的本地证据见[综合验收](../docs/clever-acceptance.md)。课程签核及交付状态见[收尾检查](../docs/closeout/final-delivery.md)。
 
 实施依据见 [PRD](planning-artifacts/prds/prd-LabQueue-2026-11-18/prd.md)、[架构与 ADR](planning-artifacts/architecture.md)、[Epic 与 Story](planning-artifacts/epics.md)、[决策日志](../decision-log.md)和[课程要求](../docs/course-requirements.md)。
 
