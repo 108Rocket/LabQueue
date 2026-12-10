@@ -30,6 +30,18 @@ D-001 至 D-011 对应 11 个编号的原判断。D-001 的全局 FIFO 选择与
 | Story 4.2 第二次复验 | 将历史提交回读和当前写入资格分开核验 | [故事卡](../../_bmad-output/implementation-artifacts/spec-4-2-核实未启动后原序回队.md) |
 | Story 4.3 心跳资格 | 心跳延迟核对前增加当前领取回队回执和终态检查 | [故事卡](../../_bmad-output/implementation-artifacts/spec-4-3-旧领取在原租约保留和重新领取后都不可重放.md) |
 
+## BMAD 技能证据
+
+最终检查使用本仓库 BMAD 6.12.1 的 `bmad-help`，实际运行配置解析并核对技能目录。优先采用原工作流报告、执行输出、故事卡和会话。历史会话有访问限制时，以仓库留下的证据为准。
+
+| 工作流 | 可核对证据 |
+| --- | --- |
+| 产品简报 | [产品简报](../../_bmad-output/planning-artifacts/product-brief.md)记录用户确认的范围与验收条件，原草稿留有 `bmad-product-brief` 的过程状态。 |
+| PRD、架构与 UX | 有 [PRD 验证报告](../../_bmad-output/planning-artifacts/prds/prd-LabQueue-2026-11-18/validation-report.md)、[架构验证报告](../../_bmad-output/planning-artifacts/architecture-validation-2026-11-18/validation-report.md)及 [UX 文档](../../_bmad-output/planning-artifacts/ux-designs/ux-LabQueue-2026-11-19/EXPERIENCE.md)。 |
+| 工作拆分、项目上下文、Sprint 规划 | [D-008、D-009](../../decision-log.md#epic-与-story-评审裁决)记录拆分及就绪反馈，[预检](../../_bmad-output/planning-artifacts/m2-readiness-preflight.md#规划就绪结论--2026-11-22)记录实际执行 Sprint 生成和验证。 |
+| 构建和独立代码复审 | [实验 X 会话](../experiments/experiment-a-2026-12-07/first-delivery/X/chat-export.json)记录 `bmad-build`，[Story 4.6](../../_bmad-output/implementation-artifacts/spec-4-6-用崩溃重放验证一致性门槛.md)记录独立复审对象、方法和通过证据。 |
+| 末轮复盘 | [Epic 4 复盘](../../_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md)记录本轮 `bmad-retrospective -H 4`、`bmad-review`、专项测试与 HTTP 双账号演练。根目录[课程复盘](../../retrospective.md)保留两轮过程和实验 A 结论。 |
+
 ## 里程碑和最终验证
 
 - M1、M2 有组内通过和 M2 就绪记录。教师签核是否另行要求尚无可核对记录。[组内评审](../../_bmad-output/planning-artifacts/m2-readiness-preflight.md)

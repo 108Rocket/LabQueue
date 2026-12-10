@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-22-2026 10:31
-last_updated: 2026-12-01
+last_updated: 12-10-2026 23:49
 project: LabQueue
 project_key: NOKEY
 tracking_system: file-system
@@ -61,4 +61,35 @@ development_status:
   4-4-待核对记录写入失败后保持准入关闭: done
   4-5-取消抢先提交后-迟到的恢复不能使任务回队: done
   4-6-用崩溃重放验证一致性门槛: done
-  epic-4-retrospective: optional
+  epic-4-retrospective: done
+action_items:
+  - id: "epic-4-retro-item-1-reconcile-recovery"
+    epic: 4
+    action: "明确回队核对与取消恢复的顺序、原绑定重试责任、等待原因和矛盾回执处理"
+    owner: "108Rocket（技术复核）"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md"
+  - id: "epic-4-retro-item-2-extend-fault-evidence"
+    epic: 4
+    action: "补齐旧领取零写入、回队提交不明后退出重启和跨卡并行租约计数的对照证据"
+    owner: "Clever（综合验收）"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md"
+  - id: "epic-4-retro-item-3-verify-requeue-ux"
+    epic: 4
+    action: "实测列表取消链接焦点并登记成员观察及 UX-02 回队说明裁决"
+    owner: "rare（UX 复核）"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md"
+  - id: "epic-4-retro-item-4-link-final-evidence"
+    epic: 4
+    action: "把历史待复审条目指向最终验收并按实际收据登记 M4"
+    owner: "108Rocket（队长统筹交付）"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md"
+  - id: "epic-4-retro-item-5-organize-dispatch-tests"
+    epic: 4
+    action: "下次修改调度测试时整理共享持久观察器和各生命周期故障用例"
+    owner: "调度测试维护人"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md"
