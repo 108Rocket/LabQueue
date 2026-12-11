@@ -1,0 +1,50 @@
+{
+  "candidate": "4525ca414e94afd7a2e1b68db3e89c3c48ed3377",
+  "browser": "Google Chrome",
+  "playwright": "1.62.1",
+  "cases": {
+    "submission": {
+      "status": "排队中 · 全局队位 1",
+      "monitoring": "暂停派发"
+    },
+    "dismiss": {
+      "tabs": 5,
+      "focus": "cancel-task",
+      "cancelPosts": 0
+    },
+    "confirm": {
+      "status": "已取消",
+      "focus": "detail-task-status",
+      "cancelPosts": 1
+    },
+    "isolation": {
+      "aQueue": 1,
+      "bQueue": 2,
+      "otherAccountTaskVisible": false
+    },
+    "switch": {
+      "aOldTaskVisible": false,
+      "aOldPrivateOutputVisible": false,
+      "bOwnTaskVisible": true,
+      "oldTabNotice": "会话已失效，请刷新页面继续。"
+    },
+    "historyBack": {
+      "persisted": false,
+      "navigation": "back_forward",
+      "samples": 22,
+      "visibleTask": 0,
+      "visiblePrivateOutput": 0,
+      "done": true
+    },
+    "historyForward": {
+      "persisted": false,
+      "navigation": "back_forward",
+      "samples": 22,
+      "visibleTask": 0,
+      "visiblePrivateOutput": 0,
+      "done": true
+    }
+  },
+  "browserVersion": "158.0.8127.108",
+  "pass": true
+}
