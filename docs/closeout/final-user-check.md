@@ -34,3 +34,23 @@ uv run --locked python (Join-Path $f16Run 'f03_automated.py')
 ~~~
 
 使用指南已补写键盘取消及换号后返回旧详情的操作说明。这些结果为合并前技术核对，F16 的本人最终使用确认仍待补充。[使用指南](../user-guide.md)
+
+## Chrome 历史缓存补测 · 2026-12-11
+
+对象为已合入 PR #25 的 `417d0ff2a5e3d4043d91a9b8069a0264f3da5950`。在 Windows、Chrome 158.0.8127.108（无头模式）、Playwright 1.62.1、Python 3.12.14、Uvicorn 0.54.0 单进程下运行。测试使用本机回环服务、合成账号和独立临时 SQLite 库。浏览器诊断记录了每次历史导航是否恢复原文档、是否重新请求主文档，以及 Chrome 报告的原因。[逐项诊断数据](../ux-review/closeout/f16-history-diagnostics.json)
+
+| 场景 | 实际结果 |
+| --- | --- |
+| 独立静态页对照 | 后退触发一次历史缓存恢复，`pageshow.persisted=true`，文档标识相同，主文档重新请求为 0。 |
+| LabQueue 同账号返回 | 后退重新请求主文档 1 次，`pageshow.persisted=false`。页面随后显示本人任务。Chrome 报告主资源及脚本请求资源的 `Cache-Control: no-store` 和浏览上下文未切换。 |
+| 换号后后退或前进至旧任务 | 两次均重新请求主文档 1 次，分别采样 22 次，旧任务名及合成私有输出可见次数均为 0。Chrome 的前进诊断另记录 `CacheControlNoStoreHTTPOnlyCookieModified`。 |
+
+启动命令退出 0，临时服务已停止，临时数据库目录已清理。这一轮证实测试浏览器能恢复静态对照页，也确认了本轮 LabQueue 为什么走重新加载。LabQueue 详情直接由历史缓存恢复的表现及本人最终使用观察仍待验证。
+
+~~~powershell
+$f16History = Join-Path ([IO.Path]::GetTempPath()) 'labqueue-f16-history-btkpyvk4.oml'
+$env:NODE_PATH = Join-Path ([IO.Path]::GetTempPath()) 'labqueue-f03-automation-g04ep3kg.2mo/node_modules'
+$env:F03_EDGE = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+. ./scripts/env.ps1
+uv run --locked python (Join-Path $f16History 'f03_automated.py')
+~~~
