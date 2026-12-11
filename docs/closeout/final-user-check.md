@@ -15,3 +15,22 @@ node --test tests/submission_page.test.cjs tests/tasks_page.test.cjs
 ~~~
 
 复盘已合入。F03 本人观察与 F04 真实用户依据仍有缺口，本次尚未取得 rare 对最终使用指南的完整操作确认及 Clever 交叉核对。指南本次的回队说明为文档补充。[课程复盘](../../retrospective.md) · [技术验收记录](final-delivery.md#里程碑和最终验证) · [F03 浏览器证据](receipts/F03.md) · [F04 回执](receipts/F04.md)
+
+## PR #25 合并前核对 · 2026-12-11
+
+| 检查 | 对象、方法和结果 |
+| --- | --- |
+| GitHub 合并预览 | 获取 refs/pull/25/merge，预览提交为 1f60c0d4461839e615a4a54d69517bbe39a29880。在本地对照 PR head 4525ca414e94afd7a2e1b68db3e89c3c48ed3377，git diff --exit-code 退出 0，文件树相同。该预览为检查时的 GitHub 临时对象。[PR #25](https://github.com/108Rocket/LabQueue/pull/25) |
+| 本地启动烟测 | 在 PR head 上，Windows、Python 3.12.14、uv 0.13.0。加载 scripts/env.ps1 后运行 uv run --locked python scripts/check_install.py，退出码 0。独立临时库的健康、登录、提交、列表和详情共 5 个 HTTP 响应均为 200，任务队位为 1。默认用户库路径未纳入这次检查。 |
+| Chrome 交叉核对 | PR head 上以 Chrome 158.0.8127.108（无头）、Playwright 1.62.1 复跑 7 个浏览器场景，退出码 0。确认键盘焦点、两账号任务隔离和旧页清屏。两次前进／后退均重新加载，每次 22 次采样未出现旧任务名或输出，直接从历史缓存恢复仍待验证。独立临时库已清理。[Chrome 逐项数据](../ux-review/closeout/f16-chrome-evidence.json) |
+
+~~~powershell
+. ./scripts/env.ps1
+uv run --locked python scripts/check_install.py
+$f16Run = Join-Path ([IO.Path]::GetTempPath()) 'labqueue-f16-chrome-2q5fsvrx.qkc'
+$env:NODE_PATH = Join-Path ([IO.Path]::GetTempPath()) 'labqueue-f03-automation-g04ep3kg.2mo/node_modules'
+$env:F03_EDGE = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+uv run --locked python (Join-Path $f16Run 'f03_automated.py')
+~~~
+
+使用指南已补写键盘取消及换号后返回旧详情的操作说明。这些结果为合并前技术核对，F16 的本人最终使用确认仍待补充。[使用指南](../user-guide.md)
