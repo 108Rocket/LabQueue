@@ -1,0 +1,89 @@
+{
+  "candidate": "417d0ff2a5e3d4043d91a9b8069a0264f3da5950",
+  "browser": "Google Chrome",
+  "playwright": "1.62.1",
+  "cases": {
+    "staticControl": {
+      "restores": 1,
+      "documentRequests": 0,
+      "blockers": [],
+      "persisted": true,
+      "sameDocument": true
+    },
+    "applicationSameAccount": {
+      "persisted": false,
+      "navigation": "back_forward",
+      "samples": 22,
+      "markerVisible": 17,
+      "privateOutputVisible": 0,
+      "sameDocument": false,
+      "restores": 0,
+      "documentRequests": 1,
+      "blockers": [
+        {
+          "type": "Circumstantial",
+          "reason": "MainResourceHasCacheControlNoStore"
+        },
+        {
+          "type": "Circumstantial",
+          "reason": "JsNetworkRequestReceivedCacheControlNoStoreResource"
+        },
+        {
+          "type": "Circumstantial",
+          "reason": "BrowsingInstanceNotSwapped"
+        }
+      ],
+      "authorizedTaskFinalVisible": true
+    },
+    "accountSwitchBack": {
+      "persisted": false,
+      "navigation": "back_forward",
+      "samples": 22,
+      "markerVisible": 0,
+      "privateOutputVisible": 0,
+      "sameDocument": false,
+      "restores": 0,
+      "documentRequests": 1,
+      "blockers": [
+        {
+          "type": "Circumstantial",
+          "reason": "MainResourceHasCacheControlNoStore"
+        },
+        {
+          "type": "Circumstantial",
+          "reason": "JsNetworkRequestReceivedCacheControlNoStoreResource"
+        },
+        {
+          "type": "Circumstantial",
+          "reason": "BrowsingInstanceNotSwapped"
+        }
+      ]
+    },
+    "accountSwitchForward": {
+      "persisted": false,
+      "navigation": "back_forward",
+      "samples": 22,
+      "markerVisible": 0,
+      "privateOutputVisible": 0,
+      "sameDocument": false,
+      "restores": 0,
+      "documentRequests": 1,
+      "blockers": [
+        {
+          "type": "PageSupportNeeded",
+          "reason": "CacheControlNoStoreHTTPOnlyCookieModified"
+        },
+        {
+          "type": "Circumstantial",
+          "reason": "MainResourceHasCacheControlNoStore"
+        },
+        {
+          "type": "Circumstantial",
+          "reason": "JsNetworkRequestReceivedCacheControlNoStoreResource"
+        }
+      ]
+    }
+  },
+  "browserVersion": "158.0.8127.108",
+  "pass": true
+}
