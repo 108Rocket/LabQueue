@@ -6,7 +6,7 @@
 
 **2026-12-04 · Clever 分支交付**　PR #20 已合入主线。基于该提交的 14 项模拟验收条件、两项 NFR、真实取消接口及 Windows 安装记录见[综合验收报告](docs/clever-acceptance.md)。BMAD 的 Git 与 Sprint 取证见[项目复盘](retrospective.md)。
 
-**2026-12-07 · 实验 A 首次交付归档**　Vamsinger 已完成两路首次交付，[源码、会话与统一首审材料](docs/experiments/experiment-a-2026-12-07/README.md)已归档。[实验 A 方案](docs/experiment-a.md)已同步实际安排，外部首审、指标统计及结论待完成。
+**实验 A 进度**　2026-12-07，Vamsinger 完成两路首次交付并归档[源码、会话与统一首审材料](docs/experiments/experiment-a-2026-12-07/README.md)。当时首审和指标统计尚未完成。12 月 12 日，[实验 A 归档复审](docs/closeout/experiment-a-verification.md#独立复审结论)通过。可查阅[实验方案](docs/experiment-a.md)和[五项指标与结论](docs/closeout/experiment-a-results.md)。
 
 ## 本地启动
 
@@ -95,14 +95,14 @@ node --test tests/tasks_page.test.cjs
 
 ## 团队与 AI 使用声明
 
-团队共四人，主要负责人为 **108Rocket** 与 **Vamsinger**，其余成员为 **rare** 和 **Clever**。分工方案如下，真实姓名、学号及课程登记信息待补充。
+团队共四人，主要负责人为 **108Rocket** 与 **Vamsinger**，其余成员为 **rare** 和 **Clever**。下表说明分工。[四人贡献与 AI 使用记录](docs/closeout/contributors/README.md)列出已核实的工作、模型设置适用范围和待确认项。
 
 | 成员 | 主责与当前协作范围 |
 | --- | --- |
-| Vamsinger | 产品与交付统筹；需求、Story 和 Sprint；架构/ADR 与项目规则的评审裁决；组织并推进 16 个 Story 的模拟核心功能实现、自动化验证、独立复审及修复；人工业务验收、决策与证据整理、PR 核对和分支集成 |
-| 108Rocket | 技术与架构协作、环境及部署方案复核；协作产物和集成评审；真实 GPU 启用条件的后续核验 |
-| rare | 负责 R4 浏览器体验复核、R8 使用说明，并为 R7 复盘提供界面使用反馈。[成员复核记录](docs/ux-review/README.md#成员复核记录)已登记日期，待补本人观察结果。 |
-| Clever | 独立验收与 NFR 证据汇总、实验 A 组织取证、复盘数据和安装复现 |
+| Vamsinger | 产品与交付统筹；需求、Story 和 Sprint；架构/ADR 与项目规则的评审裁决；组织并推进 16 个 Story 的模拟核心功能实现、自动化验证、独立复审及修复，操作实验 A 两路任务，完成人工业务验收、决策与证据整理、PR 核对和分支集成 |
+| 108Rocket | 初始化项目环境，参与架构与 UX 协作、M2 评审材料整理和 Story 依赖核对，统筹收尾材料及实验 A 修订。 |
+| rare | 负责 R4 浏览器体验复核、R8 使用说明，并为 R7 复盘提供界面使用反馈。[本人声明](docs/closeout/contributors/rare.md)及[浏览器记录](docs/ux-review/README.md#成员复核记录)区分了本人观察与自动化结果。 |
+| Clever | 预注册实验 A 取证方案与五项指标，固定两项起始需求，完成综合验收、NFR 证据整理、安装复现和复盘证据稿。 |
 
 Vamsinger 的主责根据本轮实际推进补充，包含双卡模拟观测、租约与启动、取消竞争、恢复和崩溃重放等原表未覆盖的工作。这里的“组织并推进”包括使用 Codex/BMAD 生成实现与测试、人工确认范围和取舍、安排独立复审及修复，不将 AI 生成的全部代码表述为个人手写。协作者的设计与评审贡献仍按其实际提交、评审和交付物归属记录；表中分工不代表其他成员已经完成全部职责。
 
@@ -114,4 +114,13 @@ rare 确认了自己负责的角色和署名，并使用 Codex（GPT-6）协助�
 
 文档提交 `b3dc976` 收录了 R4 的 11 张脱敏截图、R8 的使用指南以及 R7 的界面反馈。[浏览器复核记录](docs/ux-review/README.md) · [使用指南](docs/user-guide.md) · [复盘反馈](retrospective.md#界面使用反馈) · [文档提交](https://github.com/108Rocket/LabQueue/commit/b3dc976f6485bff47029c121f0d3bb7fae190fd8)
 
-本项目的规划文档、模拟实现和测试由团队成员与 Codex/BMAD 协作完成；人工负责需求与范围确认、关键取舍、评审安排和验收判断。BMAD 版本固定为 6.12.1；具体 AI 模型名称、版本、日期及各阶段用途请按实际界面和工作记录补充。本仓库保留真实人工约束和决策，不填造实验数据、评审结论或 AI 拒绝次数。
+### AI 工具与模型
+
+团队使用 OpenAI Codex 和 BMAD 6.12.1 协助规划、实现与测试，成员负责范围、取舍、评审和验收。下表按证据来源记录模型名称及设置，详见[四人核对稿](docs/closeout/contributors/README.md)。
+
+| 成员 | 模型与推理设置 | 记录范围 |
+| --- | --- | --- |
+| Vamsinger | 本人声明 `GPT6-Astra`，高 | 规划、架构、Story 开发及实验 A。[Story 2.4 历史日志](docs/decision-log-history.md#story-24-实施记录--2026-11-26)另记 `GPT-6.2 Astra`，两个名称按原来源保留。 |
+| 108Rocket | `gpt-6.2-sol` | [G-I 回执](docs/closeout/receipts/G-I.md)记录统筹会话为 `medium`，G-I 执行会话为 `xhigh`。 |
+| rare | `gpt-6.2-astra` 和 `gpt-6.2-sol`，均为 `ultra` | [本人声明](docs/closeout/contributors/rare.md)中 A1–A2 为前者，A3–A4 为后者。 |
+| Clever | OpenAI Codex（GPT-6） | [验收分支原始声明](https://github.com/108Rocket/LabQueue/blob/92e8fe09bee70607c0138faf4826f71fda5044aa/retrospective.md#L52)记录了追溯整理、自动化检查的补写与运行、复盘整理。精确模型标识和推理强度待核实。 |
