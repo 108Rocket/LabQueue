@@ -1,5 +1,7 @@
 # LabQueue · 课程交付核对
 
+**最新候选**　[第七阶段验收记录](acceptance-de6bafd/README.md)对应 2026-12-13 的 `de6bafd`，含 346 项 Python、119 项页面测试及 Chrome 自动化。最终合入和交付回执见[进度表](../course-closeout-status.md)。下文保留早期基线的数字与当时尚待处理的事项。
+
 2026-12-10。以课程 PPT 第 33、34、38 页和小组已确认的交付范围为准。GitHub 仓库为交付入口，范围包括双卡模拟与实验 A。教师签核、真实 GPU 部署、录屏及实验 B 的交付范围见[课程要求](../course-requirements.md)。
 
 ## 十类产物
@@ -11,7 +13,7 @@
 | 架构与 ADR | [架构](../../_bmad-output/planning-artifacts/architecture.md) | AD-1 至 AD-8 逐条写明方案、绑定需求、一致性风险与否决理由。 |
 | Epic、Story | [工作拆分](../../_bmad-output/planning-artifacts/epics.md) | 4 个 Epic、16 个 Story，每项连接独立或联调验收，验收覆盖见综合验证。 |
 | 项目上下文 | [项目上下文](../../_bmad-output/project-context.md) | 有版本与 13 条实现、验证规则，覆盖事务、权限和队列一致性。 |
-| Sprint 跟踪 | [Sprint](../../_bmad-output/implementation-artifacts/sprint-status.yaml) | 截至 `5d18c80`，该文件有 32 次提交（`4b68d23` 时为 31 次，`78bee04` 更新了 Epic 4 复盘状态），16 个 Story 标记完成。两轮实现可按 PR 追溯，各轮计划容量及教师签收记录缺失。 |
+| Sprint 跟踪 | [Sprint](../../_bmad-output/implementation-artifacts/sprint-status.yaml) | 截至 `5d18c80`，该文件有 32 次提交（`4b68d23` 时为 31 次，`78bee04` 更新了 Epic 4 复盘状态），16 个 Story 标记完成。可按 Git 历史追溯两阶段实施。两轮 Sprint 的独立计划及结项记录不完整，未取得教师签收记录。 |
 | 源码、测试 | [启动与检查](../../README.md#检查) · [综合验收](../clever-acceptance.md) | NFR-01 和 NFR-02 有对应测试和测量证据。最终候选使用同一实现和锁文件复跑验证。 |
 | 决策日志 | [日志](../../decision-log.md) · [下方核对](#决策核对) | 可定位 17 项不同的决策，其中 1 项为 UX 评审改动，5 项为本人采纳独立复审建议后退回修复。 |
 | 复盘 | [复盘](../../retrospective.md) · [实验 A 结果](experiment-a-results.md) | 已写入首交轮数、共同首审、规则与 ADR 差异。Y 的复验结果另记。 |
@@ -44,7 +46,7 @@ D-001 的全局 FIFO 选择与 D-003 的持久排序键是两个先后发生的�
 | PRD、架构与 UX | 有 [PRD 验证报告](../../_bmad-output/planning-artifacts/prds/prd-LabQueue-2026-11-18/validation-report.md)、[架构验证报告](../../_bmad-output/planning-artifacts/architecture-validation-2026-11-18/validation-report.md)及 [UX 文档](../../_bmad-output/planning-artifacts/ux-designs/ux-LabQueue-2026-11-19/EXPERIENCE.md)。 |
 | 工作拆分、项目上下文、Sprint 规划 | [D-008、D-009](../decision-log-history.md#epic-与-story-评审裁决)记录拆分及就绪反馈，[预检](../../_bmad-output/planning-artifacts/m2-readiness-preflight.md#规划就绪结论--2026-11-22)记录实际执行 Sprint 生成和验证。 |
 | 构建和独立代码复审 | [实验 X 会话](../experiments/experiment-a-2026-12-07/first-delivery/X/chat-export.json)记录 `bmad-build`，[Story 4.6](../../_bmad-output/implementation-artifacts/spec-4-6-用崩溃重放验证一致性门槛.md)记录独立复审对象、方法和通过证据。 |
-| 末轮复盘 | [Epic 4 复盘](../../_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md)记录本轮 `bmad-retrospective -H 4`、`bmad-review`、专项测试与 HTTP 双账号演练。根目录[课程复盘](../../retrospective.md)保留两轮过程和实验 A 结论。 |
+| 末轮复盘 | [Epic 4 复盘](../../_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md)记录本轮 `bmad-retrospective -H 4`、`bmad-review`、专项测试与 HTTP 双账号演练。根目录[课程复盘](../../retrospective.md)保留两阶段实施的追溯依据、Sprint 记录局限和实验 A 结论。 |
 
 ## 里程碑和最终验证
 

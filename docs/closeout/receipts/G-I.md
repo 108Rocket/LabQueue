@@ -1,16 +1,18 @@
 # G-I · 108Rocket 工作区与领取回执
 
+**归档说明**　下文保留交回时的状态，本机目录以占位符代替。后续 [Clever 的复核记录](https://github.com/108Rocket/LabQueue/pull/23#issuecomment-7550386825)和 [PR #23](https://github.com/108Rocket/LabQueue/pull/23) 已可查。会话配置按当时的记录保留，PR 仅证明交付及合入。
+
 **本地环境检查通过，108Rocket 已确认领取，待 Clever 复核。** 检查日期为 2026-12-08（UTC+8），在 Windows 本机实际执行。
 
 ## 仓库与基线
 
-- 工作区为 `F:/Postgraduate Eng/Homework/LabQueue-closeout`，分支为 `codex/closeout-intake`。新克隆的 `main`、`origin/main` 与分支起点均为 `80414a0c13bb767fc8905b10ca5a6ac1bfda8bae`，也是 `check_env` 的验证对象。
+- 工作区为 `<收尾工作区>`，分支为 `codex/closeout-intake`。新克隆的 `main`、`origin/main` 与分支起点均为 `80414a0c13bb767fc8905b10ca5a6ac1bfda8bae`，也是 `check_env` 的验证对象。
 - 新克隆的 `origin`（读取和推送地址）为 `https://github.com/108Rocket/LabQueue.git`。`git ls-remote --exit-code <origin> refs/heads/main` 用分别核对过的 SSH 和 HTTPS 地址读取同一完整提交号，均退出 `0`。新克隆的仓库级 `user.name` 为 `108Rocket`，远端写入权限待实际授权的提交阶段处理。
-- 原目录 `F:/Postgraduate Eng/Homework/LabQueue` 保留在 `ux/rocket-v1`，HEAD 为 `07f92aaadaa7ad452b6d77ab7f88814f7692b10a`。其未跟踪目录 `_bmad-output/planning-artifacts/architecture/` 仍在，已通过同级独立克隆保护原工作区。新克隆建分支前已通过 `git worktree list --porcelain` 和分支列表排查占用。
+- 原目录 `<原工作区>` 保留在 `ux/rocket-v1`，HEAD 为 `07f92aaadaa7ad452b6d77ab7f88814f7692b10a`。其未跟踪目录 `_bmad-output/planning-artifacts/architecture/` 仍在，已通过同级独立克隆保护原工作区。新克隆建分支前已通过 `git worktree list --porcelain` 和分支列表排查占用。
 - F 盘是 exFAT，普通 `git status --short --branch` 因文件系统不记录所有权而退出 `128`。本次用精确到新目录、仅对该次命令生效的 `-c safe.directory` 完成 Git 操作。系统和用户级 Git 配置未改动。
 
 ~~~powershell
-git -c "safe.directory=F:/Postgraduate Eng/Homework/LabQueue-closeout" -C "F:/Postgraduate Eng/Homework/LabQueue-closeout" status --short --branch
+git -c "safe.directory=<收尾工作区>" -C "<收尾工作区>" status --short --branch
 ~~~
 
 已阅读仓库的 `AGENTS.md`、README、环境说明、课程要求、项目上下文与实际安装脚本，以及仓库外的教程 00、02 和 108Rocket 手册。README、Sprint 状态和既有验收材料记录了 4 个 Epic 下 16 个模拟 Story 的实现，Sprint 中 16 个 Story 条目均为 `done`。M1/M2 有组内评审记录，课程教师签核状态仍待核实。[README](../../../README.md) · [Sprint 状态](../../../_bmad-output/implementation-artifacts/sprint-status.yaml) · [组内评审](../../../_bmad-output/planning-artifacts/m2-readiness-preflight.md) · [既有模拟综合验收](../../clever-acceptance.md)
@@ -33,7 +35,7 @@ git -c "safe.directory=F:/Postgraduate Eng/Homework/LabQueue-closeout" -C "F:/Po
 ### `check_env` 实际输出
 
 ~~~text
-F:\Postgraduate Eng\Homework\LabQueue-closeout\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+<收尾工作区>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
   from starlette.testclient import TestClient as TestClient  # noqa
 PASS: Python 3.12.14, homepage, health and execution boundary
   fastapi==0.143.0
@@ -86,7 +88,7 @@ bmad-walkthrough
 
 ## 本人确认与交回
 
-- 108Rocket 于 2026-12-09 确认，当时在界面看到的推理配置与当前统筹会话相同。核对当前统筹会话元数据，模型为 `gpt-6.2-sol`，推理设置为 `medium`。独立执行 G-I 的会话元数据显示模型为 `gpt-6.2-sol`，推理设置为 `xhigh`。分别保留本人确认和两个会话的配置来源。[统筹会话](codex://threads/01a1f3be-d1c6-7312-bae7-8853b3019d99) · [G-I 执行会话](codex://threads/01a2537a-a394-7582-bf61-1fa3f014e014)
-- 本人领取及确认日期：108Rocket 于 2026-12-08 在收尾统筹会话确认领取任务，并授权六个文件随 P1 提交。[收尾统筹会话](codex://threads/01a1f3be-d1c6-7312-bae7-8853b3019d99)
+- 108Rocket 于 2026-12-09 确认，当时在界面看到的推理配置与当前统筹会话相同。核对当前统筹会话元数据，模型为 `gpt-6.2-sol`，推理设置为 `medium`。独立执行 G-I 的会话元数据显示模型为 `gpt-6.2-sol`，推理设置为 `xhigh`。分别保留本人确认和两个会话的配置来源。[配置范围与成员声明](../contributors/README.md)
+- 本人领取及确认日期：108Rocket 于 2026-12-08 在收尾统筹会话确认领取任务，并授权六个文件随 P1 提交。[PR #23 交付记录](https://github.com/108Rocket/LabQueue/pull/23)
 - 复核：Clever，待复核。复核对象及结论由 Clever 填写。
 - F01「建立进度入口并接收未提交材料」在同一阶段分支的独立会话中处理。G-I 回执随 P1 PR 交回。

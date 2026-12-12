@@ -60,7 +60,7 @@ uv run --locked uvicorn labqueue.app:app --host 127.0.0.1 --port 8000
 
 换一台机器时使用自己的 GitHub 访问凭据。不要将私钥、token、服务器账号密码或 `.env` 放入仓库。后续推送仍需用户对当次操作的明确请求。
 
-本机 F 盘文件系统不记录 Git 所需的文件所有权。本次仅为 `F:/Postgraduate Eng/Homework/LabQueue` 添加了一条用户级 `safe.directory` 精确例外；没有使用通配符信任其他目录。Git 用户名、邮箱和 SSH 身份选择仅配置在本仓库。
+本机 F 盘文件系统不记录 Git 所需的文件所有权。本次仅为 当时的仓库根目录 添加了一条用户级 `safe.directory` 精确例外；没有使用通配符信任其他目录。Git 用户名、邮箱和 SSH 身份选择仅配置在本仓库。
 
 ## 验证范围
 

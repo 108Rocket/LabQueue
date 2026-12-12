@@ -122,7 +122,7 @@ context: ['{project-root}/_bmad-output/implementation-artifacts/epic-4-context.m
 
 ## 最终独立验收 · 2026-12-01
 
-Story 4.4 通过独立复审。在本地单工作进程、共享 `SubmissionStore` 的双卡模拟范围内，无已知合并阻塞。复审区间 `d6cbe62..81c6fbd` 仅涉及两个测试文件和四个记录文件，两端的 `src` Git 树相同。独立验收完成后，故事卡与 Sprint 的 Story 4.4 状态统一为 `done`。[完整独立复审](codex://threads/01a23173-83c5-7121-84d5-979fd677545b)
+Story 4.4 通过独立复审。在本地单工作进程、共享 `SubmissionStore` 的双卡模拟范围内，无已知合并阻塞。复审区间 `d6cbe62..81c6fbd` 仅涉及两个测试文件和四个记录文件，两端的 `src` Git 树相同。独立验收完成后，故事卡与 Sprint 的 Story 4.4 状态统一为 `done`。[PR #18 文件变更](https://github.com/108Rocket/LabQueue/pull/18/files)
 
 | 证据 | 独立复跑结果 |
 |---|---|

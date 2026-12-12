@@ -1,10 +1,12 @@
 # G-R · 准备自己的工作区并确认领取
 
+**归档说明**　本人确认和测试输出中的本机路径统一替换为 `<项目根目录>`。保留原日期、版本、退出码及确认内容。
+
 2026-12-09（北京时间）。rare 已确认领取 G-R，本地环境检查通过，待 **108Rocket** 复核。交付文件为本回执 `docs/closeout/receipts/G-R.md`。
 
 ## 本人确认与会话设置
 
-- rare 在本次会话核对了项目目录 `C:\Users\ai\Documents\ChatGPT\软件项目管理`、操作者 `rare` 和 origin `https://github.com/108Rocket/LabQueue.git`，回复「三项均正确，我确认领取 G-R」。
+- rare 在本次会话核对了项目目录 `<项目根目录>`、操作者 `rare` 和 origin `https://github.com/108Rocket/LabQueue.git`，回复「三项均正确，我确认领取 G-R」。
 - rare 将会话设置的填写交给 Codex。本次会话运行记录中的模型为 `gpt-6.2-sol`，推理设置为 `ultra`。界面显示文案未核实。
 
 ## 仓库与基线
@@ -48,7 +50,7 @@ uv run --locked python scripts/check_env.py
 四项版本命令及 `check_env` 均返回 `0`。下方保留 `check_env` 的实际输出。
 
 ```text
-C:\Users\ai\Documents\ChatGPT\软件项目管理\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+<项目根目录>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
   from starlette.testclient import TestClient as TestClient  # noqa
 PASS: Python 3.12.14, homepage, health and execution boundary
   fastapi==0.143.0

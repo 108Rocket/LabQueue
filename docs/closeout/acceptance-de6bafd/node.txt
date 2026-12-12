@@ -1,0 +1,153 @@
+✔ 同键提交已确认后，迟到的核对 404 不能显示仍无法确认 (4.6105ms)
+✔ 同键核对成功后迟到的提交超时不能恢复重试 (2.089ms)
+✔ 旧页核对携带页面会话凭证，拒绝后保留待核对键 (1.6617ms)
+✔ 回执超时后只读核对及手动重试复用原提交 (1.0411ms)
+✔ 新提交成功后刷新仍可找回另一条未确认的原键 (1.4149ms)
+✔ 旧回执不会显示在新核对键旁 (0.6595ms)
+✔ 禁用存储时仍可提交，冲突拒绝后结束手动重试 (1.0256ms)
+✔ 数值显存空白由输入约束拦截，非正数错误显示在显存字段旁 (0.8211ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ 回队提交更新两页的实际队位和取消入口，并挡住本页及跨页的旧响应 (1771.7876ms)
+✔ F1-R2-B1 重试写入回滚 gpu_monitoring_failed 列表 (1326.4574ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 重试写入回滚 gpu_monitoring_failed 详情 (3.7202ms)
+✔ F1-R2-B1 重试写入回滚 gpu_observation_expired 列表 (1333.4636ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 重试写入回滚 gpu_observation_expired 详情 (2.1189ms)
+✔ F1-R2-B1 重试写入回滚 gpu_visibility_unknown 列表 (1289.0819ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 重试写入回滚 gpu_visibility_unknown 详情 (2.3116ms)
+✔ F1-R2-B1 重试提交回滚 gpu_monitoring_failed 列表 (1345.8629ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 重试提交回滚 gpu_monitoring_failed 详情 (1.9053ms)
+✔ F1-R2-B1 重试提交回滚 gpu_observation_expired 列表 (1309.3264ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 重试提交回滚 gpu_observation_expired 详情 (1.9876ms)
+✔ F1-R2-B1 重试提交回滚 gpu_visibility_unknown 列表 (1331.76ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 重试提交回滚 gpu_visibility_unknown 详情 (1.8772ms)
+✔ F1-R2-B1 原回队已提交，另一卡保留 gpu_monitoring_failed 列表 (1344.8408ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 原回队已提交，另一卡保留 gpu_monitoring_failed 详情 (5.1883ms)
+✔ F1-R2-B1 原回队已提交，另一卡保留 gpu_observation_expired 列表 (1466.8526ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 原回队已提交，另一卡保留 gpu_observation_expired 详情 (2.7015ms)
+✔ F1-R2-B1 原回队已提交，另一卡保留 gpu_visibility_unknown 列表 (1443.1483ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 原回队已提交，另一卡保留 gpu_visibility_unknown 详情 (5.8234ms)
+✔ F1-R2-B1 重试回队成功，另一卡保留 gpu_monitoring_failed 列表 (1492.4558ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 重试回队成功，另一卡保留 gpu_monitoring_failed 详情 (2.42ms)
+✔ F1-R2-B1 重试回队成功，另一卡保留 gpu_observation_expired 列表 (1355.7989ms)
+<项目>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+✔ F1-R2-B1 重试回队成功，另一卡保留 gpu_observation_expired 详情 (1.8724ms)
+✔ F1-R2-B1 重试回队成功，另一卡保留 gpu_visibility_unknown 列表 (1354.1593ms)
+✔ F1-R2-B1 重试回队成功，另一卡保留 gpu_visibility_unknown 详情 (2.4324ms)
+✔ 列表回队核对与监测异常并存 true gpu_monitoring_failed (2.0904ms)
+✔ 列表回队核对与监测异常并存 true gpu_observation_expired (2.2591ms)
+✔ 列表回队核对与监测异常并存 true gpu_visibility_unknown (3.3084ms)
+✔ 列表回队核对与监测异常并存 false gpu_monitoring_failed (2.7358ms)
+✔ 列表回队核对与监测异常并存 false gpu_observation_expired (2.6514ms)
+✔ 列表回队核对与监测异常并存 false gpu_visibility_unknown (2.9564ms)
+✔ 列表已获准任务显示自身取消恢复阻断并拒绝矛盾响应 (2.3327ms)
+✔ 列表与另一页共享回队核对版本，迟到响应不能回退等待原因 (1.7619ms)
+✔ 列表区分取消恢复阻断与原卡保留期间的回队核对 (1.2579ms)
+✔ 列表保留较新的队位与原因，按精确十进制版本比较 (1.9222ms)
+✔ 列表显示观测故障、过期及恢复，拒绝迟到的旧观测结果 (1.8015ms)
+✔ 列表显示原序回队原因和已获准状态，拒绝迟到的排队快照 (2.0182ms)
+✔ 列表显示运行中并拒绝迟到的已获准快照 (2.0248ms)
+✔ 列表显示终态 completed 并拒绝迟到的运行快照 (4.2702ms)
+✔ 列表显示终态 oom 并拒绝迟到的运行快照 (1.2808ms)
+✔ 列表显示终态 failed 并拒绝迟到的运行快照 (1.009ms)
+✔ 列表拒绝缺版本、不可比较版本或不完整的快照 (1.9744ms)
+✔ 详情回队核对与监测异常并存 true gpu_monitoring_failed (3.2695ms)
+✔ 详情回队核对与监测异常并存 true gpu_observation_expired (2.3182ms)
+✔ 详情回队核对与监测异常并存 true gpu_visibility_unknown (2.1621ms)
+✔ 详情回队核对与监测异常并存 false gpu_monitoring_failed (2.9197ms)
+✔ 详情回队核对与监测异常并存 false gpu_observation_expired (1.8212ms)
+✔ 详情回队核对与监测异常并存 false gpu_visibility_unknown (1.7569ms)
+✔ 详情已获准任务显示自身取消恢复阻断并拒绝矛盾响应 (1.234ms)
+✔ 详情与另一页共享回队核对版本，迟到响应不能回退等待原因 (1.7732ms)
+✔ 详情区分取消恢复阻断与原卡保留期间的回队核对 (0.9567ms)
+✔ 详情保留较新的队位与原因，按精确十进制版本比较 (1.4055ms)
+✔ 详情显示观测故障、过期及恢复，拒绝迟到的旧观测结果 (1.8082ms)
+✔ 详情显示原序回队原因和已获准状态，拒绝迟到的排队快照 (1.0589ms)
+✔ 详情显示运行中并拒绝迟到的已获准快照 (1.0138ms)
+✔ 详情显示终态 completed 并拒绝迟到的运行快照 (0.9018ms)
+✔ 详情显示终态 oom 并拒绝迟到的运行快照 (2.313ms)
+✔ 详情显示终态 failed 并拒绝迟到的运行快照 (1.1531ms)
+✔ 详情拒绝缺版本、不可比较版本或不完整的快照 (1.2406ms)
+✔ 另一标签退出会清除列表、详情和输出，迟到的任务与输出响应无法恢复画面 (4.9928ms)
+✔ 退出响应中断且 Cookie 未变时，服务端会话核对清屏并拒绝迟到内容 (6.2909ms)
+✔ 另一标签登录切换账号后，晚到通知不会清除新页，旧页先清除任务 (2.66ms)
+✔ 浏览器恢复旧详情时先核对会话，未收到通知也不会显示已撤销的画面 (0.9315ms)
+✔ 可见标签在会话通知丢失时通过定期核对清屏 (0.8323ms)
+✔ 历史恢复时即使 Cookie 仍匹配，也要等服务端确认才可重现私有画面 (1.1644ms)
+✔ 历史恢复拒绝低版本快照，也拒绝返回前发出的私有输出响应 (2.0892ms)
+✔ 不可见的原任务名保留有效快照并用任务编号提供列表链接 (1.8823ms)
+✔ 同版本刷新保留任务链接节点，让键盘焦点留在原处 (1.1128ms)
+✔ 晚到的同版本成功响应不能清除较近一次刷新失败的上次确认提示 (1.4212ms)
+✔ 列表提高版本下限后，详情缓存、迟到和重开画面遵循同一版本 (2.9954ms)
+✔ 读取失败时保留画面，并提示浏览器版本协调所需能力 (1.4997ms)
+✔ 详情按共享版本核对不存在，缺版本或较旧的 404 不会清空较新画面 (1.8246ms)
+✔ 列表收到 401 后，迟到的成功响应不能再显示任务 (1.0628ms)
+✔ 列表收到 403 后，迟到的成功响应不能再显示任务 (0.8588ms)
+✔ 详情收到 401 后，迟到的成功响应不能再显示任务 (0.8198ms)
+✔ 详情收到 403 后，迟到的成功响应不能再显示任务 (1.0744ms)
+✔ queued 跨页核对未知、主动封存、完整快照恢复入口，旧回执不能替换新请求 (5.8808ms)
+✔ admitted 跨页核对未知、主动封存、完整快照恢复入口，旧回执不能替换新请求 (3.0523ms)
+✔ 键盘确认「取消任务」后，焦点随完整快照回到当前任务状态 (1.1381ms)
+✔ 键盘确认「核对并封存旧取消请求」后，焦点随完整快照回到当前任务状态 (0.9322ms)
+✔ 取消等待期间已移焦、转到其他标签页或退出时，更新不抢焦点 (2.6757ms)
+✔ 确认后等待跨页锁期间换焦或离开标签页，禁用按钮不抢焦点 (3.7507ms)
+✔ 只读详情刷新保留同一操作的焦点，操作消失时移到任务状态 (3.3364ms)
+✔ 取消回执提高共享版本下限，列表和详情仅从完整快照显示已取消 (2.8934ms)
+✔ 打开的详情响应待核对键变化，错配快照推进版本，迟到的匹配回执仍触发只读核对 (1.9888ms)
+✔ 只从匹配的终态完整快照清除已封存或已终结的跟踪 (4.6641ms)
+✔ 列表 A4-A5 已领取未知请求重开和封存均只从完整快照恢复 (2.4486ms)
+✔ 列表 A10-A11 取消完整快照先到，跨页旧响应和局部回执不能清行或回退 (1.628ms)
+✔ 列表 已过截止点反馈拒绝非法原因、缺字段、错 ID 及旧处理中响应 (2.6735ms)
+✔ 详情 A4-A5 已领取未知请求重开和封存均只从完整快照恢复 (2.9684ms)
+✔ 详情 A10-A11 取消完整快照先到，跨页旧响应和局部回执不能清行或回退 (2.5634ms)
+✔ 详情 已过截止点反馈拒绝非法原因、缺字段、错 ID 及旧处理中响应 (1.404ms)
+✔ 列表 A11 局部回执先到保留完整画面和其他任务 (2.121ms)
+✔ 详情 A11 局部回执先到保留完整画面和其他任务 (1.0873ms)
+✔ 非法原因的取消命令回执不提高版本或触发完整核对 (1.8392ms)
+✔ 列表 新 ID sealed v10 后旧 ID v4 仅按版本失效缓存 (2.3055ms)
+✔ 列表 新 ID sealed v10 后旧 ID v12 仅按版本失效缓存 (2.3293ms)
+✔ 详情 新 ID sealed v10 后旧 ID v4 仅按版本失效缓存 (1.1439ms)
+✔ 详情 新 ID sealed v10 后旧 ID v12 仅按版本失效缓存 (1.341ms)
+✔ 启动待核对的旧终局与当前资格分别呈现在列表 (3.048ms)
+✔ 启动待核对的旧终局与当前资格分别呈现在详情 (2.436ms)
+✔ 当前领取无法定位时详情保留可读画面 (3.496ms)
+✔ 当前领取无法定位时列表保留可读画面 (0.9836ms)
+✔ 观测阻断 列表 gpu_monitoring_failed (0.9287ms)
+✔ 观测阻断 列表 gpu_visibility_unknown (0.9746ms)
+✔ 观测阻断 列表 gpu_observation_expired (1.3902ms)
+✔ 观测阻断 详情 gpu_monitoring_failed (1.0985ms)
+✔ 观测阻断 详情 gpu_visibility_unknown (0.9835ms)
+✔ 观测阻断 详情 gpu_observation_expired (0.8584ms)
+✔ 跨页旧观测响应不能覆盖原因或重开取消 false (1.7153ms)
+✔ 跨页旧观测响应不能覆盖原因或重开取消 true (1.6246ms)
+ℹ tests 119
+ℹ suites 0
+ℹ pass 119
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 18462.6754

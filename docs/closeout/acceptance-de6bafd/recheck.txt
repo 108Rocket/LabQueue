@@ -1,0 +1,60 @@
+2026-12-13 | Codex | Windows | de6bafd + phase 7 evidence scripts
+uv run --locked (stdout, warnings summarized in README)
+
+> uv run --locked ruff check .
+All checks passed!
+exit = 0
+
+> uv run --locked python scripts/check_env.py
+PASS: Python 3.12.15, homepage, health and execution boundary
+  fastapi==0.143.0
+  jinja2==3.1.6
+  sqlalchemy==2.1.4
+  uvicorn==0.54.0
+  httpx==0.28.1
+  pytest==9.1.1
+  ruff==0.17.0
+Scope: local startup check only; no GPU probe, job, training or benchmark was run.
+exit = 0
+
+> uv run --locked python scripts/check_install.py
+INFO:     127.0.0.1:56160 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56160 - "POST /api/session HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56160 - "POST /api/submissions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56160 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56160 - "GET /api/tasks/d3f76825-a748-4666-afe7-ed1497241f85 HTTP/1.1" 200 OK
+PASS: login, submit, list and detail; queue position 1
+exit = 0
+
+> uv run --locked python docs/closeout/acceptance-de6bafd/check_risk.py
+D1 ('waiting_dispatch', 'waiting_dispatch') ClaimBlocked(reason='gpu_visibility_unknown')
+D1 after repair ('requeue_required', 'requeue_required')
+D2 ('requeue_pending', 'requeue_pending') ClaimBlocked(reason='gpu_visibility_unknown')
+D2 after retry ('waiting_dispatch', 'waiting_dispatch')
+D2+publish (503, 503) ClaimBlocked(reason='gpu_visibility_unknown')
+D2+publish after retry ('waiting_dispatch', 'waiting_dispatch')
+D2-rollback (503, 503) ClaimBlocked(reason='gpu_visibility_unknown')
+D2-rollback after retry ('waiting_dispatch', 'waiting_dispatch')
+exit = 0
+
+> uv run --locked python docs/closeout/acceptance-de6bafd/check_live.py --chrome
+{'status': 'ok', 'stage': 'simulated-submission', 'gpu_monitoring': 'not-implemented', 'gpu_execution_enabled': False}
+PASS health, HTML, OpenAPI, demo accounts, FIFO 1/2, owner tasks, monitor pause
+PASS cancel A, B now 1
+PASS restart, owner receipt, cancellation and queue persist
+Chrome 158.0.8127.109
+PASS live UI submission, queue 1/2, owner-only lists, keyboard cancel, status focus, queue moves, other owner detail hidden
+PASS snapshot replay write gpu_monitoring_failed list+detail
+PASS snapshot replay write gpu_observation_expired list+detail
+PASS snapshot replay write gpu_visibility_unknown list+detail
+PASS snapshot replay commit gpu_monitoring_failed list+detail
+PASS snapshot replay commit gpu_observation_expired list+detail
+PASS snapshot replay commit gpu_visibility_unknown list+detail
+PASS snapshot replay committed gpu_monitoring_failed list+detail
+PASS snapshot replay committed gpu_observation_expired list+detail
+PASS snapshot replay committed gpu_visibility_unknown list+detail
+PASS snapshot replay retried gpu_monitoring_failed list+detail
+PASS snapshot replay retried gpu_observation_expired list+detail
+PASS snapshot replay retried gpu_visibility_unknown list+detail
+PASS 24 UI views with fixture data
+exit = 0

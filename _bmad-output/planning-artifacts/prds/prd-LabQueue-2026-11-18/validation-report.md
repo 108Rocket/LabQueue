@@ -86,7 +86,7 @@ AC-11、NFR-02。建议用同组、异组、未认证及伪造身份请求覆盖
 - PRD 第 20–23、62–64、100 行与本轮范围一致。模拟闭环四项门槛及两条 NFR 为必达。真实 L20 派发需架构评审及服务器验证，AC-12 单独作条件验收。交付仅通过 GitHub，汇报、录屏、实验 B 在范围外。
 - README 第 31、62 行、团队分工第 60–61 行以及课程要求转述仍留旧口径。产品简报第 80 行也把排序与取消边界列为待确认。后续同步这些入口时，以本轮范围与实际决策记录为准。
 
-[当前 PRD](prd.md) · [PRD 工作记录](.memlog.md) · [决策记录](../../../../decision-log.md) · [产品简报](../../product-brief.md) · [课程要求](../../../../docs/course-requirements.md) · [README](../../../../README.md) · [团队分工](../../../../docs/team-allocation.md)
+[当前 PRD](prd.md) · [需求决策与早期证据](../../../../docs/decision-evidence-early.md)（本地工作记录未入库） · [决策记录](../../../../decision-log.md) · [产品简报](../../product-brief.md) · [课程要求](../../../../docs/course-requirements.md) · [README](../../../../README.md) · [团队分工](../../../../docs/team-allocation.md)
 
 ## 文档检查记录
 

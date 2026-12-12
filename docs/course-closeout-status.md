@@ -1,10 +1,10 @@
 # LabQueue 课程收尾进度
 
-2026-12-12（北京时间）接手时基线为 [main @ 5d18c80](https://github.com/108Rocket/LabQueue/commit/5d18c80749ee7ad9f9d8b45f5343e883fba087c2)，实验 A 复验基线为 [main @ 62420da](https://github.com/108Rocket/LabQueue/commit/62420da5e8389af9c73e4538ebbd0293a6ebc2c0)。**16 个模拟 Story 均已完成，M4 最终交付仍在进行。** [Sprint 状态](../_bmad-output/implementation-artifacts/sprint-status.yaml) · [课程要求](course-requirements.md) · [十类产物](closeout/final-delivery.md)
+2026-12-12（北京时间）接手时基线为 [main @ 5d18c80](https://github.com/108Rocket/LabQueue/commit/5d18c80749ee7ad9f9d8b45f5343e883fba087c2)，实验 A 复验基线为 [main @ 62420da](https://github.com/108Rocket/LabQueue/commit/62420da5e8389af9c73e4538ebbd0293a6ebc2c0)。**16 个模拟 Story 均已完成，M4 最终交付仍在进行。** [Sprint 状态](../_bmad-output/implementation-artifacts/sprint-status.yaml) · [课程要求](course-requirements.md) · [第七阶段候选验收及十类产物](closeout/acceptance-de6bafd/README.md)
 
 **本轮由 Vamsinger 接手剩余工作。** 表中保留原分工，实际执行人以各项证据为准。新做的检查按真实操作者和日期另记。个人声明、真实用户意见和他人复核只引用已有记录或本人新提供的事实。
 
-24 项内部任务中，2 项已完成，13 项待复核，6 项进行中，1 项待核实，2 项未开始。勾选条件沿用原表，须有成果、验证、他人复核和远端 main 合入记录。已合入的材料可直接复用。缺少原分工的接单记录时保留缺口，不要求重做已验证的工作。组内复核与课程硬性要求分开判断。
+24 项内部任务中，2 项已完成，16 项待复核，3 项进行中，1 项待核实，2 项未开始。勾选条件沿用原表，须有成果、验证、他人复核和远端 main 合入记录。已合入的材料可直接复用。缺少原分工的接单记录时保留缺口，不要求重做已验证的工作。组内复核与课程硬性要求分开判断。
 
 | 完成 | 编号 | 任务 | 原主责 | 原复核 | 状态 | 已有成果及合入记录 | 接手后还要做什么 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | [ ] | G-R | 工作区准备与领取 | rare | 108Rocket | 待复核 | [#25][p25] 已收[本人确认及环境检查](closeout/receipts/G-R.md) | 核对回执的基线、版本及退出码，记录复核人 |
 | [x] | G-I | 工作区准备与领取 | 108Rocket | Clever | 已完成 | [环境检查及确认](closeout/receipts/G-I.md) · [Clever 签收][review23] · [#23][p23] | 已核对 main 可访问 |
 | [x] | F01 | 进度入口与交接材料接收 | 108Rocket | Clever | 已完成 | [回执](closeout/receipts/F01.md) · [八份草稿清单](closeout/intake.md) · [Clever 签收][review23] · [#23][p23] | 接收完成。正文取舍见 F05、F13、F14 |
-| [ ] | F02 | 综合验收与安装复现 | Clever | 108Rocket | 待复核 | [原验收](clever-acceptance.md) · [#24][p24] [技术验证](closeout/final-delivery.md#里程碑和最终验证) | 对照安装步骤、4 个模拟门槛和 2 条 NFR，补差异或缺项 |
+| [ ] | F02 | 综合验收与安装复现 | Clever | 108Rocket | 待复核 | [原综合验收](clever-acceptance.md)及 [候选技术复跑][tech7]均保留 | 核对两个版本的安装和测试范围，组员签收待核实 |
 | [ ] | F03 | 浏览器本人补验 | rare | 108Rocket、Clever | 待复核 | [#25][p25] [#26][p26] [原回执](closeout/receipts/F03.md) · Vamsinger 在 `660f19d` 的[六批人工走查](ux-review/manual-2026-12-12/README.md) | [独立 AI 复审通过](ux-review/manual-2026-12-12/README.md#独立复审记录)，0 项阻塞。[PR #29][p29] 已合入 `ad67b96`，原分工的组员签收待核实 |
 | [ ] | F04 | 真实用户依据与回队说明 | rare | 108Rocket、Clever | 待复核 | [#25][p25] [匿名经历和成员试用](closeout/user-feedback.md) · [UX-02 决定](closeout/ux02-decision.md) · [回执及 10 项定向测试](closeout/receipts/F04.md) | [独立 AI 复审通过](closeout/receipts/F04.md#独立复审记录)，[PR #30][p30] 已合入 `7eb1577`，组员签收待核实。暂无外部用户试用意见 |
 | [ ] | F05 | 决策日志与早期来源 | 108Rocket | Clever | 待复核 | [#24][p24] 提供抽核依据。接手整理的[正式日志](../decision-log.md)含 17 条五要素记录，其中 6 项实质修改，见[证据索引](decision-evidence-early.md)和[原文存档](decision-log-history.md) | [独立 AI 复验通过](#f05-决策日志复验)。[PR #27](https://github.com/108Rocket/LabQueue/pull/27) 已合入 `62420da`，原分工的组员签收待核实 |
@@ -25,13 +25,19 @@
 | [ ] | F10 | 两路评审方法 | 108Rocket | Clever | 待复核 | [#24][p24] [评审记录][exp]和[首交归档][archive]已在 main | 已核对[操作记录和方法局限][recheck]，历史首审隔离和底层模型一致性无法补证 |
 | [ ] | F11 | 条件返工与独立复验 | Clever | 108Rocket | 待复核 | [#24][p24] 108Rocket 在 Y 副本应用[修复补丁](closeout/experiment-a-y-repair.patch)并自测。见下方复跑记录 | [独立副本复跑][recheck]通过，已说明修订人变更，补丁已交叉核验 |
 | [ ] | F12 | 实验五项指标与结论 | Clever | 108Rocket | 待复核 | [#24][p24] [五项指标及规划成本局限][exp] | [复算][recheck]确认两项计数同源。Y 修复交互轮数及投入人时缺测，已披露 |
-| [ ] | F13 | 文档、规则与团队状态 | 108Rocket | Clever、rare | 进行中 | [#24][p24] [#25][p25] [README](../README.md)和[使用指南](user-guide.md)已有更新 | 四个 Epic 已按故事卡更新，已同步课程索引、项目上下文和回队说明。待整体复审及核对成员声明 |
-| [ ] | F14 | 课程复盘 | Clever | 108Rocket、rare | 待复核 | [#24][p24] [课程复盘](../retrospective.md)已记两轮过程与实验结果 | 已补规划成本估算条件和[复盘行动核对](../retrospective.md#epic-4-复盘行动核对)。待复核专项归档及延期依据 |
-| [ ] | F15 | 最终技术验收 | Clever | 108Rocket | 进行中 | [#24][p24] [历史验证](closeout/final-delivery.md#里程碑和最终验证)含 317 项 Python、77 项页面测试和 Ruff | 固定最终候选提交，记录启动、测试、规范和 NFR 结果，区分复用与新跑证据 |
-| [ ] | F16 | 最终使用入口 | rare | Clever | 进行中 | [#25][p25] [#26][p26] [使用入口及版本比对](closeout/receipts/F16.md) · 与 F03 共用 `660f19d` 的证据 | 确定最终候选后核对启动入口、指南和 F04 结论，补测受影响步骤并交叉复核 |
-| [ ] | F17 | 十类产物与交付门槛 | 108Rocket | Clever | 进行中 | [#24][p24] 已有[十类产物索引](closeout/final-delivery.md) | 按课程要求逐项核对最终文件、链接、验收及未决项，区分课程缺口与内部手续 |
-| [ ] | F18 | 最终合入与远端核对 | 108Rocket | Clever | 未开始 | 阶段 PR [#23][p23] 至 [#31][p31] 均已合入 | 处理阻塞项后合入剩余成果，核对远端 main、PR 和关键文件 |
-| [ ] | F19 | 最终进度与交付回执 | 108Rocket | Clever | 未开始 | 尚无最终交付回执 | 标明验收对象、证据、例外及交付 PR。合入后从 GitHub 验证最终 SHA 和可访问性 |
+| [ ] | F13 | 文档、规则与团队状态 | 108Rocket | Clever、rare | 进行中 | [PR #32][p32] 已合入第六阶段文档修正，项目上下文、使用指南和 Sprint 已同步 | 核对[贡献声明缺口](closeout/contributors/README.md#尚待核实)，不代填配置 |
+| [ ] | F14 | 课程复盘 | Clever | 108Rocket、rare | 待复核 | [项目复盘](../retrospective.md)已补规划成本、实验分工和行动状态，见 [PR #32][p32] | 原分工的组员签收待核实，保留延期边界 |
+| [ ] | F15 | 最终技术验收 | Clever | 108Rocket | 待复核 | [候选技术验收][tech7] · Python 346/346、页面 119/119，安装、启动、Ruff 及两项 NFR 对应用例通过 | 独立复核结果与[延期风险补查](closeout/acceptance-de6bafd/risk-check.md)，合入后核对运行文件差异 |
+| [ ] | F16 | 最终使用入口 | rare | Clever | 待复核 | [使用入口回执](closeout/receipts/F16.md) · [Chrome 自动化及 24 条故障路径][ui7] | 交叉复核候选与人工走查的范围，自动化不代签本人意见 |
+| [ ] | F17 | 十类产物与交付门槛 | 108Rocket | Clever | 待复核 | [十类产物及证据][docs7] · 已核对实验 A、截图、历史链接及来源限制 | 复核归档可访问性、未核实配置与例外，区分内部签收和课程要求 |
+| [ ] | F18 | 最终合入与远端核对 | 108Rocket | Clever | 未开始 | 第六阶段 [PR #32][p32] 合入 `de6bafd`，作为本次技术验收对象 | 第七阶段材料复核后提交并合入，核对远端 main、PR 和关键文件 |
+| [ ] | F19 | 最终进度与交付回执 | 108Rocket | Clever | 未开始 | 候选版本记录已保留，尚无最终交付回执 | 按实际交付 PR 和远端最终提交核验，登记证据、例外及可访问性 |
+
+## 第七阶段核对 · 2026-12-13
+
+第六阶段的三类修订已随 [PR #32][p32] 合入。以 [de6bafd](https://github.com/108Rocket/LabQueue/commit/de6bafdae0c833b675eea6ca55d529a37674182f) 为技术候选，Codex 复跑安装、全量测试及 Chrome 自动化。F15–F17 的[证据包](closeout/acceptance-de6bafd/README.md)已完成[独立复审和三项修正](closeout/acceptance-de6bafd/README.md#独立复审与修正)，交付合入另见 F18、F19。历史验收数字保留在原记录中。
+
+本轮复核了三类问题。第一，已补查 [D1 提示偏差和 D2 暂时不可读](closeout/acceptance-de6bafd/risk-check.md) 的适用边界。第二，已核对实验 A 的[锁文件替代入口](closeout/experiment-a-verification.md#首交依赖锁文件)及历史引用。第三，保留 G-C、F07-C、F07-I 及组员签收中仍无法核实的事实。候选通过技术检查不代表组员已签收或 M4 已完成。
 
 ## 第六阶段核对 · 2026-12-13
 
@@ -47,7 +53,7 @@
 | P1-02 实验贡献 | [项目复盘](../retrospective.md)分别说明 Clever 的方案预注册、Vamsinger 的两路操作、108Rocket 的方法与技术复核及 Y 副本修订。 |
 | P1-03 专项证据 | [专项评估](closeout/a1-a2-assessment.md)补充基线 72 项、11 项观测范围和第三轮独立复验的 85 项与 14 项命令。构建阶段 83 项另列。 |
 
-以上为复审后的文档修订。提交时需纳入专项规格、评估和 A3 全部 7 份材料。最终候选仍须重新运行全量检查，并核对 F1-D1、D2 的适用边界。
+[PR #32][p32] 的 28 份文件包含专项规格、评估和 A3 全部 7 份材料。候选全量检查和风险补查见上方第七阶段记录。
 
 ## 第五阶段核对 · 2026-12-13
 
@@ -86,6 +92,10 @@
 [p29]: https://github.com/108Rocket/LabQueue/pull/29
 [p30]: https://github.com/108Rocket/LabQueue/pull/30
 [p31]: https://github.com/108Rocket/LabQueue/pull/31
+[p32]: https://github.com/108Rocket/LabQueue/pull/32
+[tech7]: closeout/acceptance-de6bafd/README.md#f15-技术验收
+[ui7]: closeout/acceptance-de6bafd/README.md#f16-浏览器与使用入口
+[docs7]: closeout/acceptance-de6bafd/README.md#f17-课程产物与可追溯性
 [review23]: https://github.com/108Rocket/LabQueue/pull/23#issuecomment-7550386825
 [exp]: closeout/experiment-a-results.md
 [archive]: experiments/experiment-a-2026-12-07/README.md

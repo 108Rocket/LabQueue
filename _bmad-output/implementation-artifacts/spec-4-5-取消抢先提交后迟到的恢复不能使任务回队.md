@@ -96,7 +96,7 @@ uv run --locked pytest -q tests/test_dispatch.py tests/test_cancellations.py -k 
 
 ## 独立复审 P2 修订 · 基线 3ae111b
 
-独立复审在两条路径的六次旧恢复中均观察到零写入，但发现原测试允许把已有值写回全局版本或 B 的开放租约字段。快照可以保持相等，原释放触发器也只审计 `released_version`。用户要求补足逐调用写入证据。本轮只改测试与记录，生产代码与 `3ae111b7f9071232c07451d3b5ec9fcb972e18b3` 相同。Sprint 保持 `review`，等待独立复验。[完整复审](codex://threads/01a231a0-ebb5-7921-ad1d-72caec94c2fe)
+独立复审在两条路径的六次旧恢复中均观察到零写入，但发现原测试允许把已有值写回全局版本或 B 的开放租约字段。快照可以保持相等，原释放触发器也只审计 `released_version`。用户要求补足逐调用写入证据。本轮只改测试与记录，生产代码与 `3ae111b7f9071232c07451d3b5ec9fcb972e18b3` 相同。Sprint 保持 `review`，等待独立复验。[PR #19 文件变更](https://github.com/108Rocket/LabQueue/pull/19/files)
 
 ### 六次恢复的实际写入计量
 
@@ -132,7 +132,7 @@ uv run --locked pytest -q tests/test_dispatch.py tests/test_cancellations.py -k 
 
 ## 最终独立验收 · 2026-12-01
 
-**零写入验收证据 P2 已关闭。** 原独立复审已核实本人取消与原租约释放同提交、原租约恰好释放一次、监测失效期间阻止新增领取，以及恢复有效观测后 B 取得 GPU 1。最终独立复验在 `69fab38` 核实了迟到恢复的逐连接写入计量。结合两轮结果，完整 Story 4.5 在本地单工作进程、共享 `SubmissionStore` 的双卡模拟范围内无已知合并阻塞。整个 Story 的生产代码与基线 `1fd49a5` 相同，P2 修订补强了测试证据。[原独立复审](codex://threads/01a231a0-ebb5-7921-ad1d-72caec94c2fe) · [最终独立复验](codex://threads/01a231b2-2abc-7170-aaa7-a27623b67eaa)
+**零写入验收证据 P2 已关闭。** 原独立复审已核实本人取消与原租约释放同提交、原租约恰好释放一次、监测失效期间阻止新增领取，以及恢复有效观测后 B 取得 GPU 1。最终独立复验在 `69fab38` 核实了迟到恢复的逐连接写入计量。结合两轮结果，完整 Story 4.5 在本地单工作进程、共享 `SubmissionStore` 的双卡模拟范围内无已知合并阻塞。整个 Story 的生产代码与基线 `1fd49a5` 相同，P2 修订补强了测试证据。[Story 4.5 合入记录](https://github.com/108Rocket/LabQueue/pull/19) · [合入差异](https://github.com/108Rocket/LabQueue/pull/19/files)
 
 | 独立验证 | 结果 |
 |---|---|

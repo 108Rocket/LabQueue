@@ -1,0 +1,19 @@
+Successfully installed uv-0.13.0
+Using CPython 3.12.15
+Creating virtual environment at: .venv
+Resolved 29 packages in 1ms
+warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+Installed 28 packages in 338ms
+PASS: Python 3.12.15, homepage, health and execution boundary
+  fastapi==0.143.0
+  jinja2==3.1.6
+  sqlalchemy==2.1.4
+  uvicorn==0.54.0
+  httpx==0.28.1
+  pytest==9.1.1
+  ruff==0.17.0
+Scope: local startup check only; no GPU probe, job, training or benchmark was run.
+npm warn deprecated glob@11.1.0: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+added 100 packages in 2s
+| |    ✓  BMad Core Module (v6.12.1, no change)                                |
+LabQueue environment is ready. Run: .\scripts\dev.ps1
