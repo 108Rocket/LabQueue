@@ -1,6 +1,12 @@
 # 实验 A · 规划深度对照取证方案
 
-2026-12-07 更新：X 本人任务列表、Y 本人任务详情已按先 Y 后 X 的顺序完成首次交付。两路源码、初始输入、会话与测试证据已归档，见[实验 A 证据入口](experiments/experiment-a-2026-12-07/README.md)及[首审交接包](experiments/experiment-a-2026-12-07/first-review.zip)。共同外部首审、必要修复、五项指标和实验结论仍待完成；本次入库不代表验收通过。Clever/108Rocket 为建议评审和复核人，未代填领取记录。输入准备见[输入定稿记录](experiment-a-preparation.md)。
+## 当前结果
+
+[共同首审及五项指标](closeout/experiment-a-results.md)已由 PR #24 合入。12 月 12 日[归档复验](closeout/experiment-a-verification.md)复现了 X 首交通过、Y 首交缺少快照版本及修复后通过的结果。[独立 AI 复审](closeout/experiment-a-verification.md#独立复审结论)通过，未发现阻塞项。两路首交均为 2 轮。计入修复后，X 共 2 轮，Y 至少 2 轮，实际修复交互轮数缺测。下方方案和归档反映当时安排，实际执行差异见复验记录。
+
+## 2026-12-07 首交时的状态
+
+X 本人任务列表、Y 本人任务详情已按先 Y 后 X 的顺序完成首次交付。两路源码、初始输入、会话与测试证据已归档，见[实验 A 证据入口](experiments/experiment-a-2026-12-07/README.md)及[首审交接包](experiments/experiment-a-2026-12-07/first-review.zip)。首交归档时尚未开展共同外部首审及后续修复。Clever/108Rocket 为建议评审和复核人，未代填领取记录。输入准备见[输入定稿记录](experiment-a-preparation.md)。
 
 ## 候选任务与共同起点
 
