@@ -1,0 +1,119 @@
+{
+  "date_Asia_Shanghai": "2026-12-12",
+  "repo_commit": "62420da5e8389af9c73e4538ebbd0293a6ebc2c0",
+  "scope": "归档复跑，非新增首审。仅列各自隔离副本的最后一次完整运行。",
+  "platform": "Windows",
+  "python": "3.12.14",
+  "node": "24.18.0",
+  "install": "uv sync --link-mode copy --locked --offline --no-install-project --python <Python 3.12.14>",
+  "warning": "StarletteDeprecationWarning",
+  "archived_files": {
+    "outer_manifest": 41,
+    "first_delivery_manifest": 24,
+    "matching_shared_baseline_files": 15
+  },
+  "repair_patch_sha256_lf": "9273c83f04e8b73eb2ff72e835a40085727e4360acd3a399a9002df5d5884853",
+  "runs": [
+    {
+      "object": "X-base",
+      "env_exit": 0,
+      "ruff_exit": 0,
+      "pytest_exit": 0,
+      "pytest_result": "24 passed, 1 warning in 17.66s",
+      "node_exit": 0,
+      "node_pass": 8,
+      "node_fail": 0,
+      "probe_exit": null,
+      "probe_output": null
+    },
+    {
+      "object": "Y-base",
+      "env_exit": 0,
+      "ruff_exit": 0,
+      "pytest_exit": 0,
+      "pytest_result": "24 passed, 1 warning in 18.02s",
+      "node_exit": 0,
+      "node_pass": 8,
+      "node_fail": 0,
+      "probe_exit": null,
+      "probe_output": null
+    },
+    {
+      "object": "X",
+      "env_exit": 0,
+      "ruff_exit": 0,
+      "pytest_exit": 0,
+      "pytest_result": "39 passed, 1 warning in 28.62s",
+      "node_exit": 0,
+      "node_pass": 8,
+      "node_fail": 0,
+      "probe_exit": 0,
+      "probe_output": "X: queue_position=1, enqueue_seq=2, expected_version=2, response_version=2"
+    },
+    {
+      "object": "Y",
+      "env_exit": 0,
+      "ruff_exit": 0,
+      "pytest_exit": 0,
+      "pytest_result": "34 passed, 1 warning in 26.39s",
+      "node_exit": 0,
+      "node_pass": 8,
+      "node_fail": 0,
+      "probe_exit": 1,
+      "probe_output": "Y: queue_position=1, enqueue_seq=2, expected_version=2, response_version=MISSING"
+    },
+    {
+      "object": "Y-fixed",
+      "env_exit": 0,
+      "ruff_exit": 0,
+      "pytest_exit": 0,
+      "pytest_result": "34 passed, 1 warning in 26.50s",
+      "node_exit": 0,
+      "node_pass": 8,
+      "node_fail": 0,
+      "probe_exit": 0,
+      "probe_output": "Y: queue_position=1, enqueue_seq=2, expected_version=2, response_version=2"
+    }
+  ],
+  "uv": "0.13.0",
+  "commands": {
+    "cwd": "每个实验副本根目录",
+    "env": {
+      "PYTHONPATH": "<副本>/src;<副本>/tests",
+      "PYTHONIOENCODING": "utf-8",
+      "PYTHONDONTWRITEBYTECODE": "1"
+    },
+    "patch_only_y_fixed": [
+      "git apply --check <补丁>",
+      "git apply <补丁>"
+    ],
+    "all": [
+      "uv sync --link-mode copy --locked --offline --no-install-project --python <Python 3.12.14>",
+      "python scripts/check_env.py",
+      "ruff check src tests scripts",
+      "node --test tests/submission_page.test.cjs",
+      "python -m pytest -q -p no:cacheprovider"
+    ],
+    "probe_after_ruff_except_baselines": "python <证据目录>/experiment-a-probe.py <X 或 Y>"
+  },
+  "full_terminal_log_sha256": null,
+  "x_internal_review_duration_seconds": null,
+  "interaction_rounds": {
+    "X": {
+      "first": 2,
+      "total": 2
+    },
+    "Y": {
+      "first": 2,
+      "total": null,
+      "minimum_total": 2
+    }
+  },
+  "archive_review": {
+    "type": "独立 AI 复审",
+    "turn_id": "01a26ac8-afe7-7ab1-8516-7122bce10b1d",
+    "verdict": "PASS",
+    "blocking_issues": 0,
+    "scope": "归档、源码、测试断言及内存 SQL 核验，未重跑五套环境"
+  }
+}
