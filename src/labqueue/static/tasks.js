@@ -20,8 +20,11 @@ const waitingReasons = {
   gpu_observation_expired: "模拟 GPU 观测已过期，暂停派发。",
   gpu_visibility_unknown: "模拟 GPU 占用状态待确认。",
   requeue_required: "有更早的任务需先按原序回队。",
+  requeue_pending: "正在核对回队结果，暂缓派发。",
+  cancellation_recovery: "正在核对取消结果，暂缓派发。",
   waiting_dispatch: "等待调度。",
 };
+const monitoringReasons = ["gpu_monitoring_failed", "gpu_observation_expired", "gpu_visibility_unknown"];
 const decimalVersion = /^(?:0|[1-9][0-9]*)$/;
 const taskUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const utcTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
@@ -54,6 +57,22 @@ function isCancellationFact(fact) {
       || (fact.state === "ineligible" && ["past_cutoff", "start_unverified"].includes(fact.reason)));
 }
 
+function validAdditionalReasons(task) {
+  const extra = task.additional_waiting_reasons;
+  if (extra === undefined) return true;
+  if (!Array.isArray(extra) || !extra.length) return false;
+  // 回队核对期间可同时存在本任务的取消阻断和一种监测异常。
+  if (task.waiting_reason === "requeue_pending") {
+    if (extra[0] === "cancellation_recovery") {
+      return task.status === "admitted" && !task.can_cancel
+        && (extra.length === 1 || (extra.length === 2 && monitoringReasons.includes(extra[1])));
+    }
+  } else if (task.status !== "admitted" || task.waiting_reason !== "cancellation_recovery") {
+    return false;
+  }
+  return extra.length === 1 && monitoringReasons.includes(extra[0]);
+}
+
 function isTaskView(task) {
   if (!task || typeof task !== "object" || Array.isArray(task)
       || typeof task.task_id !== "string" || !taskUuid.test(task.task_id)
@@ -76,6 +95,7 @@ function isTaskView(task) {
             || (task.execution_fact !== "not_started" && task.can_cancel)))
       || (task.reconciliation_pending !== undefined && task.execution_fact === undefined)
       || typeof task.can_cancel !== "boolean"
+      || !validAdditionalReasons(task)
       || (task.can_cancel && !["queued", "admitted"].includes(task.status))
       || (task.cancellation !== undefined && (!isCancellationFact(task.cancellation)
           || (task.cancellation.reason === "past_cutoff" && task.can_cancel)))) {
@@ -86,8 +106,9 @@ function isTaskView(task) {
       && typeof task.waiting_reason === "string" && Object.hasOwn(waitingReasons, task.waiting_reason);
   }
   if (task.status === "admitted" && task.waiting_reason !== null) {
-    return task.queue_position === null && ["gpu_monitoring_failed", "gpu_observation_expired",
-      "gpu_visibility_unknown"].includes(task.waiting_reason);
+    return task.queue_position === null && (monitoringReasons.includes(task.waiting_reason)
+      || task.waiting_reason === "requeue_pending"
+      || (task.waiting_reason === "cancellation_recovery" && !task.can_cancel));
   }
   return task.queue_position === null && task.waiting_reason === null;
 }
@@ -213,12 +234,19 @@ function taskCard(task, outputId) {
     status.textContent = "运行中 · 已过取消截止点";
   }
   card.append(heading, status);
-  const observationBlocked = task.status === "admitted" && task.waiting_reason !== null
-    && !task.allocation_unresolved && task.execution_fact !== "unknown" && !task.reconciliation_pending;
-  if (queued || observationBlocked) {
+  const verifiedAdmission = task.status === "admitted" && task.execution_fact === "not_started";
+  const showObservation = verifiedAdmission && monitoringReasons.includes(task.waiting_reason);
+  if (queued || showObservation || task.waiting_reason === "requeue_pending"
+      || task.waiting_reason === "cancellation_recovery") {
     const reason = document.createElement("p");
-    reason.textContent = waitingReasons[task.waiting_reason] + (observationBlocked ? " 原卡保留。" : "");
+    const appendRetention = verifiedAdmission && !task.reconciliation_pending;
+    reason.textContent = waitingReasons[task.waiting_reason] + (appendRetention ? " 原卡保留。" : "");
     card.append(reason);
+    for (const code of task.additional_waiting_reasons ?? []) {
+      const extra = document.createElement("p");
+      extra.textContent = waitingReasons[code];
+      card.append(extra);
+    }
   }
   const registration = document.createElement("p");
   const confirmedAt = task.queued_at.replace("T", " ").replace(/(?:\.\d+)?Z$/, " UTC");

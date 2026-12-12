@@ -25,7 +25,7 @@ Codex 在相同提交的项目根目录使用 Node.js 24.18.0 和项目 Python 3
 node --test tests/submission_page.test.cjs tests/tasks_page.test.cjs
 ```
 
-- [任务页同版本刷新用例](../../../tests/tasks_page.test.cjs#L618)检查刷新前后保留同一链接节点。第六批是先刷新、再聚焦，人工操作没有覆盖链接已聚焦时刷新。
+- [任务页同版本刷新用例](https://github.com/108Rocket/LabQueue/blob/660f19de2439ae543252296ea7c1b459d9eb02ca/tests/tasks_page.test.cjs#L618)检查刷新前后保留同一链接节点。第六批是先刷新、再聚焦，人工操作没有覆盖链接已聚焦时刷新。
 - 第五批切换很快，操作者在前进和后退时均未观察到 A 的任务信息重现。截图仅记录稳定画面，无法排除瞬时闪现或判定浏览器使用了哪种缓存。此前的独立采样见[历史导航记录](../../closeout/final-user-check.md#chrome-历史缓存补测--2026-12-11)。
 - 第四批中 B 一直处于排队状态。A 取消后 B 前移没有触发原序回队。本轮没有收集外部用户意见，回队说明另见 [F04](../../closeout/receipts/F04.md)。
 

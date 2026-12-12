@@ -1487,7 +1487,7 @@ def test_observation_reason_changes_behind_queue_cancellation_block(client, data
     result = client.post(f"/api/tasks/{second}/cancellations/{uuid4()}", headers=headers)
     assert result.status_code == 503
     before = client.get("/api/tasks", headers=headers).json()
-    assert [row["waiting_reason"] for row in before["tasks"]] == [None, "gpu_visibility_unknown"]
+    assert [row["waiting_reason"] for row in before["tasks"]] == [None, "cancellation_recovery"]
     publish(client, {GPU_1: "unknown", GPU_2: "idle"})
     after = client.get("/api/tasks", headers=headers).json()
     assert int(after["snapshot_version"]) > int(before["snapshot_version"])

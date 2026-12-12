@@ -1,4 +1,6 @@
-# LabQueue 项目复盘 · Clever 证据稿
+# LabQueue 项目复盘
+
+2026-12-13 在 Clever 的证据稿上核对实施记录、实验 A 结果和交付进度。四个 Epic 的 16 个 Story 均已完成，M4 仍待最终验收和交付。
 
 2026-12-04。验收对象为 PR #20 合并后的双卡模拟服务，生产源码基线为 `1df2862`。4 个 Epic 共 16 个 Story 已逐项验收。最后阶段暴露出两类需要跨 Story 验证的问题：恢复时怎样区分“过去已经提交”与“现在还有资格写入”，以及用户从页面读到的取消结果是否与服务端持久状态一致。Clever 的[综合验收](docs/clever-acceptance.md)按这两条路径追到具体断言。
 
@@ -14,7 +16,7 @@
 
 | 证据 | 核对结果 |
 | --- | --- |
-| 计划与完成量 | 11 月 22 日生成的跟踪表有 16 个 backlog；12 月 1 日快照中 Epic 1–4 分别有 3、4、3、6 个 done。Epic 汇总仍为 in-progress。[就绪预检](_bmad-output/planning-artifacts/m2-readiness-preflight.md) · [Sprint](_bmad-output/implementation-artifacts/sprint-status.yaml) |
+| 计划与完成量 | 11 月 22 日生成的跟踪表有 16 个 backlog；12 月 1 日快照中 Epic 1–4 分别有 3、4、3、6 个 done。当时 Epic 汇总仍为 `in-progress`。12 月 13 日逐张核对 16 份故事卡及 Sprint 条目，按文件中“所属 Story 全部完成”的定义将 4 个 Epic 更新为 `done`。[就绪预检](_bmad-output/planning-artifacts/m2-readiness-preflight.md) · [Sprint](_bmad-output/implementation-artifacts/sprint-status.yaml) |
 | 历史范围 | BMAD 的 git_evidence.py 对 `2ef22b0..1df2862` 读取到 55 个提交，含 16 次合并。PR #5–#11 引入 Epic 1–2 的 7 个故事；#12–#20 引入 Epic 3–4 的 9 个故事。这能还原实现顺序。仓库缺少两轮 Sprint 各自承诺容量、起止点与结项收据，因而无法计算两轮各自的计划达成率。 |
 | 返工实例 | Story 4.2 的复验在 `db4c070` 上出现 3 个失败；拆开历史提交核对与当前写入资格后 18 项专项全过。Story 4.3 在 `d238a2d` 上两项心跳反例失败，一项正对照通过；修订后 3/3 通过。两例均发生于交付前复审，不能充当实验 A 的返工数据。[决策与故事卡索引](decision-log.md) |
 | 测试本身的缺口 | Story 4.5 比较恢复前后的快照会漏掉同值写入。改为逐连接核对 total_changes，并用变异对照证实能检出。Story 4.6 的崩溃证据同时保留历史租约、启动事件和独立连接观察值。[实施记录](_bmad-output/implementation-artifacts/spec-4-5-取消抢先提交后迟到的恢复不能使任务回队.md) |
@@ -54,8 +56,24 @@ D-012 对应 PR #2 的文案修改。D-013 至 D-017 由独立复审智能体指
 | ADR 冲突次数 | 0 | 1 |
 | 完成后返工故事数 | 0/1 | 1/1，队长对独立副本作一轮修订 |
 
-[归档复验](docs/closeout/experiment-a-verification.md)再次核对两份首交和 Y 修复副本。表中轮数只统计首交。Y 的一次补丁修订没有可核实的人工对话记录，含修复的总轮数缺测。Y 的本人详情正确返回队位，但缺少同次读取的快照版本。一项根因分别计入 AD-2 与项目规则 2。两路首交轮数相同。只有两个历史切片，任务差异、先后顺序和模型信息的局限保留在实验记录。没有规划投入和主动人时，无法估计 12 个 Story 能否抵回规划成本。[运行方案](docs/experiment-a.md) · [首审、结果和复现实测](docs/closeout/experiment-a-results.md)
+[归档复验](docs/closeout/experiment-a-verification.md)再次核对两份首交和 Y 修复副本。表中轮数只统计首交。Y 的一次补丁修订没有可核实的人工对话记录，含修复的总轮数缺测。Y 的本人详情正确返回队位，但缺少同次读取的快照版本。一项根因分别计入 AD-2 与项目规则 2。两路首交均为 2 轮。Y 遗漏了队位与版本必须来自同一次读取的约束。后续应在故事验收中同时核对字段和值的来源。样本只有两例，任务内容、操作顺序和已有经验都可能影响结果，无法单独归因于规划材料。
+
+若前期规划投入为 P 人时，按 12 个故事估算，平均每个故事至少需节省 P/12 人时才能抵回投入。现有记录缺少规划与返工的实际人时，不能用会话轮数或墙钟时长代替。[运行方案](docs/experiment-a.md) · [首审、结果和复现实测](docs/closeout/experiment-a-results.md)
 
 ## 分工与待确认事项
 
-Vamsinger 组织规划、故事裁决与集成，负责实验两路操作；108Rocket 负责实验设计及技术复核；rare 负责浏览器复核与使用指南；Clever 组织对照、核对 Git 与 Sprint、归集模拟证据并复现安装。本次 Clever 分支使用 OpenAI Codex（GPT-6）整理追溯关系、补写并运行自动化检查、整理复盘。团队成员的独立复核、学号和实验会话按实际提交补录。
+Vamsinger 组织规划、故事裁决与集成，亲自完成实验 A 两路操作。Clever 预注册实验取证方案，整理五项指标和起始需求，核对 Git 与 Sprint 记录，归集模拟证据并复现安装。108Rocket 负责方法与技术复核，统筹收尾，其 Codex 会话在 Y 副本上完成补丁修订。rare 负责浏览器复核与使用指南。相关证据见[实验归档复验](docs/closeout/experiment-a-verification.md)。本次 Clever 分支使用 OpenAI Codex（GPT-6）整理追溯关系、补写并运行自动化检查、整理复盘。实验 A 两路会话及首交已在[实验归档](docs/experiments/experiment-a-2026-12-07/README.md)中保留。其余成员声明及签收状态见[四人贡献核对稿](docs/closeout/contributors/README.md)和[进度表](docs/course-closeout-status.md)。
+
+## Epic 4 复盘行动核对
+
+2026-12-13，根据[原复盘](_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md)逐项核对。原复盘列出的负责人为建议分工。下表单独跟踪后续工作，未据此更改已通过验收的 Story。
+
+A1-F1 的前两轮测试遗漏了一个组合。回队核对结束后，任务仍可能占用原卡，监测异常也可能继续存在。只看接口返回值会错过页面漏显，只测成功回队也看不到这个问题。第三轮把实际模拟接口响应交给列表和详情渲染，旧条件下 24 条路径全部漏显，修复后全部通过。今后应同时核对持久状态、接口快照和用户最终看到的内容。
+
+| 行动 | 当前状态 | 已有证据和下一步 |
+| --- | --- | --- |
+| A1 · 恢复顺序 | open | [A1-F1 第三轮独立复验](_bmad-output/implementation-artifacts/spec-a1-f1-requeue-wait.md#第三轮独立复验)通过。模拟调用方按原任务、领取及 GPU 核对，后台按原请求 ID 恢复取消。矛盾回执处理 F2 和 F1-D1 至 D4 见[延期事项](_bmad-output/implementation-artifacts/deferred-work.md#回队专项后续工作)。 |
+| A2 · 故障证据 | open | [专项抽查](docs/closeout/a1-a2-assessment.md)记录同卡和换卡重领后 16 次零写入、4 组租约区间计数。常规回归仍待补齐。[4.6 的 8 个场景](_bmad-output/implementation-artifacts/story-4-6-crash-replay.jsonl)未覆盖回队事务提交时直接终止进程。 |
+| A3 · 列表焦点及回队说明 | done | [UX-02 已裁决](docs/closeout/ux02-decision.md)。[Vamsinger 的专项走查](docs/ux-review/a3-2026-12-13/README.md)确认取消链接隐藏后焦点框消失，再按 Tab 到「服务状态」。手动刷新恢复入口。已完成观察，焦点改善仍待评估。 |
+| A4 · 验收索引及交付 | in-progress | 已把历史条目指向 [Story 4.5](_bmad-output/implementation-artifacts/spec-4-5-取消抢先提交后迟到的恢复不能使任务回队.md)、[Story 4.6](_bmad-output/implementation-artifacts/spec-4-6-用崩溃重放验证一致性门槛.md)和[综合验收](docs/clever-acceptance.md)。最终候选复验、交付 PR 和远端提交号仍由 F15–F19 跟踪。 |
+| A5 · 调度测试整理 | open | 本轮已补调度故障用例，保留原有观察方式。共享观察器和按生命周期分组的整理工作延期。 |

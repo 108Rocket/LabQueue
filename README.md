@@ -8,6 +8,8 @@
 
 **实验 A 进度**　2026-12-07，Vamsinger 完成两路首次交付并归档[源码、会话与统一首审材料](docs/experiments/experiment-a-2026-12-07/README.md)。当时首审和指标统计尚未完成。12 月 12 日，[实验 A 归档复审](docs/closeout/experiment-a-verification.md#独立复审结论)通过。可查阅[实验方案](docs/experiment-a.md)和[五项指标与结论](docs/closeout/experiment-a-results.md)。
 
+**2026-12-13 · 回队专项复验通过**　列表和详情可以同时说明原卡保留和监测异常。[专项评估与复跑方法](docs/closeout/a1-a2-assessment.md)记录了已验证的场景和未覆盖的故障。[课程收尾进度](docs/course-closeout-status.md)单列最终版本验收和 GitHub 交付。
+
 ## 本地启动
 
 在仓库根目录为合成账号设置本次本地运行的密码，再启动服务。`demo-a` 属于 `group-a`，`demo-b` 属于 `group-b`，组映射在服务端预置。
@@ -48,7 +50,7 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 
 十类课程产物、候选版本验证及 M1–M4 证据汇总见[队长收尾检查](docs/closeout/final-delivery.md)。
 
-截至 2026-12-01，`codex/story-4-6@c4070e9` 的 [Sprint 状态](_bmad-output/implementation-artifacts/sprint-status.yaml) 中，4 个 Epic 下的 **16 个 Story 均为 done**。Story 4.6 已独立复审，并于同日通过 [PR #20](https://github.com/108Rocket/LabQueue/pull/20) 合入 `main@1df2862`。
+2026-12-13 核对 [Sprint 状态](_bmad-output/implementation-artifacts/sprint-status.yaml)及故事卡，**4 个 Epic 和 16 个 Story 均为 done**。[五项复盘行动](retrospective.md#epic-4-复盘行动核对)另行跟踪，[M4 最终交付](docs/course-closeout-status.md)仍在进行。Story 4.6 已独立复审，并于 2026-12-01 通过 [PR #20](https://github.com/108Rocket/LabQueue/pull/20) 合入 `main@1df2862`。
 
 | 已完成的 Story | 模拟功能与验收范围 |
 | --- | --- |
@@ -57,13 +59,13 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 | 3.1–3.3（3 个） | 排队取消、取消与启动按提交顺序裁决、未知执行事实下保留原卡 |
 | 4.1–4.6（6 个） | 观测到期竞争、原序回队、旧领取不可重放、写入失败关闭准入、取消不被迟到恢复推翻、跨进程崩溃重放 |
 
-最新独立复审针对 `453501a`：Python 305 项通过（含 12 项崩溃重放专项），页面 72 项通过；4 项临时变异对照单列。8 个进程场景的重复启动、同卡租约重叠、已取消任务启动计数均为零。详见 [Story 4.6 验收记录](_bmad-output/implementation-artifacts/spec-4-6-用崩溃重放验证一致性门槛.md) 与 [逐例证据](_bmad-output/implementation-artifacts/story-4-6-crash-replay.jsonl)。这些是该版本的独立复审结果，不表示每次阅读 README 时都重新运行过测试。
+Story 4.6 独立复审在 `453501a` 上运行。Python 305 项通过（含 12 项崩溃重放专项），页面 72 项通过；4 项临时变异对照单列。8 个进程场景的重复启动、同卡租约重叠、已取消任务启动计数均为零。详见 [Story 4.6 验收记录](_bmad-output/implementation-artifacts/spec-4-6-用崩溃重放验证一致性门槛.md) 与 [逐例证据](_bmad-output/implementation-artifacts/story-4-6-crash-replay.jsonl)。这些是该版本的独立复审结果，不表示每次阅读 README 时都重新运行过测试。
 
 Clever 的[综合验收与安装复现](docs/clever-acceptance.md)覆盖 GATE-01 至 GATE-04 和两项 NFR。实验 A 的 X 首审通过，Y 首审发现详情缺少快照版本，队长在独立修复副本中补齐后实测通过。真实 L20 启用条件见 FR-09、AD-8 和 AC-12。[实验 A 首交归档](docs/experiments/experiment-a-2026-12-07/README.md) · [实验 A 结果](docs/closeout/experiment-a-results.md)
 
 rare 的[浏览器复核记录](docs/ux-review/README.md)收录操作步骤、截图、缺陷和回归结果。当前任务领取、回执和复核状态统一见[课程收尾进度](docs/course-closeout-status.md)。[历史交接记录](docs/remaining-tasks.md)
 
-作业仅通过 GitHub 仓库交付。不汇报、不录屏、不做实验 B，也没有临时需求变更；保留实验 A。M1/M2 已有 [组内评审记录](_bmad-output/planning-artifacts/m2-readiness-preflight.md)，不等同于教师签核。课程门槛见 [作业要求](docs/course-requirements.md)，其中旧进度栏待按当前证据统一更新。每个新的 BMAD 工作流使用新对话，技能在 AI 对话中调用，不是 PowerShell 命令。
+作业仅通过 GitHub 仓库交付。不汇报、不录屏、不做实验 B，也没有临时需求变更；保留实验 A。M1/M2 已有 [组内评审记录](_bmad-output/planning-artifacts/m2-readiness-preflight.md)，不等同于教师签核。课程门槛见 [作业要求](docs/course-requirements.md)，其中列出十类交付物的验证入口。每个新的 BMAD 工作流使用新对话，技能在 AI 对话中调用，不是 PowerShell 命令。
 
 ## 项目约束
 
@@ -110,7 +112,7 @@ Vamsinger 的主责根据本轮实际推进补充，包含双卡模拟观测、�
 
 **rare 的个人贡献与 AI 使用记录（2026-12-01）**
 
-rare 确认了自己负责的角色和署名，并使用 Codex（GPT-6）协助完成浏览器复核、使用指南和复盘反馈。Codex 操作 Chrome 和 Edge 检查了任务提交、取消、回队及换号清屏，复现并修复了键盘取消后的焦点丢失问题。最终代码版本新增 5 项回归测试，全部 77 项页面测试通过。[焦点修复](https://github.com/108Rocket/LabQueue/commit/9e57df0a77f75d4b04c4bb78cac80934a131af16) · [刷新后保留焦点](https://github.com/108Rocket/LabQueue/commit/74dfda768414a1d04c27d0fb2fe9c00d4f9f9392)
+rare 确认了自己负责的角色和署名，并使用 Codex（GPT-6）协助完成浏览器复核、使用指南和复盘反馈。Codex 操作 Chrome 和 Edge 检查了任务提交、取消、回队及换号清屏，复现并修复了键盘取消后的焦点丢失问题。该次焦点修复新增 5 项回归测试，当时的 77 项页面测试全部通过。[焦点修复](https://github.com/108Rocket/LabQueue/commit/9e57df0a77f75d4b04c4bb78cac80934a131af16) · [刷新后保留焦点](https://github.com/108Rocket/LabQueue/commit/74dfda768414a1d04c27d0fb2fe9c00d4f9f9392)
 
 文档提交 `b3dc976` 收录了 R4 的 11 张脱敏截图、R8 的使用指南以及 R7 的界面反馈。[浏览器复核记录](docs/ux-review/README.md) · [使用指南](docs/user-guide.md) · [复盘反馈](retrospective.md#界面使用反馈) · [文档提交](https://github.com/108Rocket/LabQueue/commit/b3dc976f6485bff47029c121f0d3bb7fae190fd8)
 

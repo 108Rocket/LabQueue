@@ -29,32 +29,32 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-22-2026 10:31
-last_updated: 12-10-2026 23:49
+last_updated: 12-13-2026 00:37
 project: LabQueue
 project_key: NOKEY
 tracking_system: file-system
 story_location: _bmad-output/implementation-artifacts
 development_status:
-  epic-1: in-progress
+  epic-1: done
   1-1-由可信身份提交任务: done
   1-2-跨组按确认顺序排队并查看位置: done
   1-3-隔离任务详情-私有输出和取消权限: done
   epic-1-retrospective: optional
 
-  epic-2: in-progress
+  epic-2: done
   2-1-等待有效观测并按最新快照恢复派发: done
   2-2-原子领取队首和单卡租约: done
   2-3-让一次启动确认只产生一次模拟启动: done
   2-4-查看完成或失败并释放租约: done
   epic-2-retrospective: optional
 
-  epic-3: in-progress
+  epic-3: done
   3-1-取消尚未领取的排队任务: done
   3-2-裁决已领取任务的取消与启动竞争: done
   3-3-启动事实未知时保留原卡-证据恢复后按事实裁决: done
   epic-3-retrospective: optional
 
-  epic-4: in-progress
+  epic-4: done
   4-1-按提交顺序裁决观测到期与启动: done
   4-2-核实未启动后原序回队-阻止后到任务越过: done
   4-3-旧领取在原租约保留和重新领取后都不可重放: done
@@ -79,13 +79,13 @@ action_items:
     epic: 4
     action: "实测列表取消链接焦点并登记成员观察及 UX-02 回队说明裁决"
     owner: "rare（UX 复核）"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md"
   - id: "epic-4-retro-item-4-link-final-evidence"
     epic: 4
     action: "把历史待复审条目指向最终验收并按实际收据登记 M4"
     owner: "108Rocket（队长统筹交付）"
-    status: open
+    status: in-progress
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-10.md"
   - id: "epic-4-retro-item-5-organize-dispatch-tests"
     epic: 4

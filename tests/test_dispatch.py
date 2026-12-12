@@ -1388,20 +1388,27 @@ def test_cancellation_after_two_recoveries(client, database, admitted_start, his
 
 
 @contextmanager
-def lose_commit_reply(store, monkeypatch, *, committed):
+def lose_commit_reply(store, monkeypatch, *, committed, target="INSERT INTO verified_requeues",
+                      after_commit=None):
     connect = store._connect
 
     class LoseReply:
         def __init__(self):
             self.db = connect()
+            self.target = False
 
         def __getattr__(self, name):
             return getattr(self.db, name)
 
         def execute(self, sql, parameters=()):
-            if sql == "COMMIT":
+            # 只丢失业务提交响应，后续发布页面阻塞原因的独立事务仍可提交。
+            if target in sql:
+                self.target = True
+            if sql == "COMMIT" and self.target:
                 if committed:
                     self.db.execute(sql)
+                    if after_commit:
+                        after_commit()
                 self.db.close()
                 raise sqlite3.OperationalError("lost commit reply")
             return self.db.execute(sql, parameters)
@@ -1419,6 +1426,548 @@ def deny_read(connect, table_name):
                           else sqlite3.SQLITE_OK)
         return db
     return limited_reader
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_requeue_pause_owner_snapshots(client, database, admitted_start, monkeypatch, committed):
+    _, _, a = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    other = login(client, "demo-b")
+    b = api_submit(client, other)["task_id"]
+    prior, waiting = owner_task(client, other, b)
+    assert waiting["waiting_reason"] == "requeue_required"
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect_readonly", deny_read(store._connect_readonly,
+                                                            "verified_requeues"))
+        with lose_commit_reply(store, monkeypatch, committed=committed):
+            with pytest.raises(RequeueCommitUnknown):
+                sim.recover_claim(**a)
+        blocked = retention_state(database)
+        assert sim.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+        paused, row = owner_task(client, other, b)
+        assert paused == blocked["version"] > prior
+        assert row == waiting | {"waiting_reason": "requeue_pending",
+                                 "queue_position": 2 if committed else 1}
+        assert all(secret not in str(row) for secret in a.values())
+        assert client.get(f"/api/tasks/{a['task_id']}", headers=other).status_code == 404
+        headers = login(client)
+        version, original = owner_task(client, headers, a["task_id"])
+        assert version == paused
+        assert original["status"] == ("queued" if committed else "admitted")
+        assert original["waiting_reason"] == "requeue_pending"
+        assert (blocked["leases"][0]["released_version"] is not None) == committed
+        assert retention_state(database) == blocked
+    # 页面即使已能读到原回执，也不替恢复调用方解除门禁。
+    assert owner_task(client, headers, a["task_id"]) == (paused, original)
+    assert sim.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+    receipt = sim.recover_claim(**a)
+    current, restored = owner_task(client, headers, a["task_id"])
+    assert current > paused and current == recovery_state(database)["version"]
+    assert (restored["queue_position"], restored["waiting_reason"]) == (1, "waiting_dispatch")
+    assert recovery_state(database)["requeues"] == [(a["claim_id"], receipt)]
+    assert receipt == (prior + 1 if committed else current)
+    assert sim.claim_head().task_id == a["task_id"]
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_requeue_waits_for_cancellation_recovery(
+    client, database, admitted_start, monkeypatch, committed
+):
+    _, _, a = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    other = login(client, "demo-b")
+    b = api_submit(client, other)["task_id"]
+    with unreadable_requeue(store, monkeypatch, committed=committed):
+        with pytest.raises(RequeueCommitUnknown):
+            sim.recover_claim(**a)
+    original_release = retention_state(database)["leases"][0]["released_version"]
+    assert (original_release is not None) == committed
+    owner = Account("demo-a", "group-a")
+    key = str(uuid4())
+    cancellations._advance(store, owner, a["task_id"], key, "accept")
+
+    def unavailable(*args):
+        raise sqlite3.OperationalError("暂时无法裁决取消")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cancellations, "_decide", unavailable)
+        assert cancellations.recover_cancellations(store)
+        paused, row = owner_task(client, other, b)
+        assert row["waiting_reason"] == "requeue_pending"
+        receipt = sim.recover_claim(**a)
+        assert receipt == original_release
+        version, row = owner_task(client, other, b)
+        assert version > paused and row["waiting_reason"] == "cancellation_recovery"
+        assert sim.claim_head() == ClaimBlocked("cancellation_recovery")
+        assert sim.recover_claim(**a) is None
+        assert retention_state(database)["leases"][0]["released_version"] == receipt
+    assert not cancellations.recover_cancellations(store)
+    cancelled = retention_state(database)
+    assert cancelled["cancellations"][0][2:4] == (key, "cancelled")
+    assert cancelled["tasks"][0][1] == "cancelled"
+    assert cancelled["requeues"] == ([(a["claim_id"], receipt)] if committed else [])
+    assert sim.recover_claim(**a) is None and retention_state(database) == cancelled
+    current, row = owner_task(client, other, b)
+    assert current > version and row["waiting_reason"] == "waiting_dispatch"
+    assert sim.claim_head().task_id == b
+
+
+def test_requeue_pause_publication_failure(client, database, admitted_start, monkeypatch):
+    headers, _, a = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    with closing(sqlite3.connect(database, autocommit=True)) as db:
+        db.execute("""CREATE TRIGGER deny_pause BEFORE INSERT ON requeue_pause
+                      BEGIN SELECT RAISE(IGNORE); END""")
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "_connect_readonly", deny_read(store._connect_readonly,
+                                                                "verified_requeues"))
+            with lose_commit_reply(store, monkeypatch, committed=True):
+                with pytest.raises(RequeueCommitUnknown):
+                    sim.recover_claim(**a)
+            assert sim.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+            before = retention_state(database)
+            for path in ("/api/tasks", f"/api/tasks/{a['task_id']}"):
+                assert client.get(path, headers=headers).status_code == 503
+            assert retention_state(database) == before
+            db.execute("DROP TRIGGER deny_pause")
+            with pytest.raises(RequeueCommitUnknown):
+                sim.recover_claim(**a)
+            assert owner_task(client, headers, a["task_id"])[1]["waiting_reason"] == (
+                "requeue_pending")
+    assert sim.recover_claim(**a) == before["version"]
+    assert owner_task(client, headers, a["task_id"])[1]["waiting_reason"] == "waiting_dispatch"
+
+
+@contextmanager
+def unreadable_requeue(store, monkeypatch, *, committed):
+    with monkeypatch.context() as patch, lose_commit_reply(store, monkeypatch, committed=committed):
+        patch.setattr(store, "_connect_readonly", deny_read(store._connect_readonly,
+                                                            "verified_requeues"))
+        yield
+
+
+@pytest.mark.parametrize("fault", ["ROLLBACK", "ABORT", "commit", "busy", "read", "clear"])
+def test_requeue_retry_rollback_allows_handoff_without_recovery(
+    client, database, admitted_start, monkeypatch, fault
+):
+    _, _, a = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    other = login(client, "demo-b")
+    b = api_submit(client, other)["task_id"]
+    with unreadable_requeue(store, monkeypatch, committed=False):
+        with pytest.raises(RequeueCommitUnknown):
+            sim.recover_claim(**a)
+    paused = retention_state(database)
+    assert owner_task(client, other, b)[1]["waiting_reason"] == "requeue_pending"
+    connect = store._connect
+    rolled_back = []
+    cancellations_seen = []
+
+    def cancel_a():
+        receipt = client.post(f"/api/tasks/{a['task_id']}/cancellations/{uuid4()}",
+                              headers=login(client)).json()
+        assert receipt["state"] == "cancelled"
+        cancellations_seen.append(receipt)
+
+    class FailCommit:
+        def __init__(self):
+            self.db = connect()
+            self.wrote = False
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, parameters=()):
+            if self.wrote and sql == "COMMIT":
+                assert self.db.in_transaction
+                error = sqlite3.OperationalError("重试提交失败")
+                if fault == "busy":
+                    error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                raise error
+            result = self.db.execute(sql, parameters)
+            if "INSERT INTO verified_requeues" in sql:
+                self.wrote = True
+            if self.wrote and sql == "ROLLBACK":
+                rolled_back.append(not self.db.in_transaction)
+            return result
+
+    with closing(connect()) as db, monkeypatch.context() as patch:
+        assert db.execute("SELECT count(*) FROM requeue_pause").fetchone()[0] == 1
+        if fault in ("ROLLBACK", "ABORT"):
+            db.execute(f"""CREATE TRIGGER fail_retry BEFORE INSERT ON verified_requeues
+                           BEGIN SELECT RAISE({fault}, '重试写入失败'); END""")
+            with pytest.raises(sqlite3.IntegrityError, match="重试写入失败"):
+                sim.recover_claim(**a)
+            db.execute("DROP TRIGGER fail_retry")
+        elif fault in ("read", "clear"):
+            if fault == "read":
+                def unavailable(db):
+                    raise sqlite3.OperationalError("读取准入失败")
+
+                patch.setattr("labqueue.submissions.read_admission", unavailable)
+            else:
+                update = store._set_requeue_pause
+
+                def fail_clear(db, paused, *, versioned=False):
+                    if versioned:
+                        raise sqlite3.OperationalError("清除标记失败")
+                    update(db, paused, versioned=versioned)
+
+                patch.setattr(store, "_set_requeue_pause", fail_clear)
+            with pytest.raises(sqlite3.OperationalError, match="读取准入失败|清除标记失败"):
+                sim.recover_claim(**a)
+        else:
+            patch.setattr(store, "_connect", FailCommit)
+            if fault == "busy":
+                publish_pause = store._publish_requeue_pause
+
+                def cancel_before_retry(rollback):
+                    publish_pause(rollback)
+                    assert retention_state(database) == paused | {"version": paused["version"] + 1}
+                    cancel_a()
+
+                patch.setattr(store, "_publish_requeue_pause", cancel_before_retry)
+                assert sim.recover_claim(**a) is None
+            else:
+                with pytest.raises(sqlite3.OperationalError, match="重试提交失败"):
+                    sim.recover_claim(**a)
+            assert rolled_back == [True]
+        assert db.execute("SELECT count(*) FROM requeue_pause").fetchone()[0] == 0
+    assert a["claim_id"] not in store._pending_requeues
+    if fault != "busy":
+        assert retention_state(database) == paused | {"version": paused["version"] + 1}
+        assert sim.claim_head() == ClaimBlocked("requeue_required")
+        assert owner_task(client, other, b)[1]["waiting_reason"] == "requeue_required"
+        cancel_a()
+    receipt, = cancellations_seen
+    assert owner_task(client, login(client, "demo-b"), b)[1]["waiting_reason"] == "waiting_dispatch"
+    fresh = sim.claim_head()
+    assert (fresh.task_id, fresh.gpu_uuid) == (b, GPU_2)
+    after = retention_state(database)
+    assert after["tasks"][0][1] == "cancelled" and not after["requeues"] and not after["starts"]
+    assert after["leases"][0]["released_version"] == int(receipt["snapshot_version"])
+
+
+@pytest.mark.parametrize("same_claim", [False, True])
+def test_requeue_retry_cleanup_preserves_unverified_attempt(
+    client, database, paired_claims, monkeypatch, same_claim
+):
+    a, b = paired_claims
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "busy"})
+    with unreadable_requeue(store, monkeypatch, committed=False):
+        with pytest.raises(RequeueCommitUnknown):
+            sim.recover_claim(**a)
+    later = a if same_claim else b
+    publish_pause = store._publish_requeue_pause
+    with closing(store._connect()) as db:
+        db.execute("""CREATE TRIGGER fail_retry BEFORE INSERT ON verified_requeues
+                      BEGIN SELECT RAISE(ABORT, '重试写入失败'); END""")
+
+        def intervene(rollback):
+            # 旧事务已回滚，清理尚未开始。另一尝试实际提交但暂时无法读回。
+            assert rollback is not None
+            db.execute("DROP TRIGGER fail_retry")
+            monkeypatch.setattr(store, "_publish_requeue_pause", publish_pause)
+            with monkeypatch.context() as patch:
+                def hide_receipt():
+                    patch.setattr(store, "_connect_readonly", deny_read(
+                        store._connect_readonly, "verified_requeues"))
+
+                with lose_commit_reply(store, monkeypatch, committed=True,
+                                       after_commit=hide_receipt):
+                    with pytest.raises(RequeueCommitUnknown):
+                        sim.recover_claim(**later)
+            assert store._pending_requeues[later["claim_id"]] is not rollback.binding
+            publish_pause(rollback)
+
+        monkeypatch.setattr(store, "_publish_requeue_pause", intervene)
+        with pytest.raises(sqlite3.IntegrityError, match="重试写入失败"):
+            sim.recover_claim(**a)
+        assert db.execute("SELECT count(*) FROM requeue_pause").fetchone()[0] == 1
+    assert set(store._pending_requeues) == {later["claim_id"]}
+    assert sim.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+    blocked = retention_state(database)
+    # 同一领取的重试提交时清除了最后一个标记，丢响应后重新发布又推进一次版本。
+    receipt = blocked["version"] - int(same_claim)
+    assert blocked["requeues"] == [(later["claim_id"], receipt)]
+    assert sim.recover_claim(**later) == receipt
+    assert retention_state(database) == blocked | {"version": blocked["version"] + 1}
+
+
+@pytest.mark.parametrize("committed", [True, False])
+@pytest.mark.parametrize("reason", [
+    "gpu_monitoring_failed", "gpu_observation_expired", "gpu_visibility_unknown",
+])
+def test_requeue_pause_and_monitoring(
+    client, database, admitted_start, monkeypatch, committed, reason
+):
+    headers, _, a = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    with unreadable_requeue(store, monkeypatch, committed=committed):
+        with pytest.raises(RequeueCommitUnknown):
+            sim.recover_claim(**a)
+    initial, original = owner_task(client, headers, a["task_id"])
+    assert original["waiting_reason"] == "requeue_pending"
+    assert "additional_waiting_reasons" not in original
+    if reason == "gpu_observation_expired":
+        sim.observations.advance_clock(recovery_state(database)["admission"].deadline)
+    else:
+        publish(client, None if reason == "gpu_monitoring_failed" else
+                {GPU_1: "unknown", GPU_2: "idle"})
+    blocked = retention_state(database)
+    version, row = owner_task(client, headers, a["task_id"])
+    assert version == blocked["version"] > initial
+    assert row["status"] == ("queued" if committed else "admitted")
+    assert row["waiting_reason"] == "requeue_pending"
+    assert row["additional_waiting_reasons"] == [reason]
+    assert (blocked["leases"][0]["released_version"] is not None) == committed
+    assert sim.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+    assert sim.confirm_start(Account("demo-a", "group-a"), **a) == StartBlocked(
+        "execution_unverified")
+    assert retention_state(database) == blocked
+    receipt = sim.recover_claim(**a)
+    current, row = owner_task(client, headers, a["task_id"])
+    assert current > version and row["status"] == "queued" and row["queue_position"] == 1
+    assert row["waiting_reason"] == reason and "additional_waiting_reasons" not in row
+    assert sim.claim_head() == ClaimBlocked(reason)
+    after = retention_state(database)
+    assert after["version"] == current and not after["starts"]
+    assert after["requeues"] == [(a["claim_id"], receipt)]
+    assert after["leases"][0]["released_version"] == receipt
+
+
+@pytest.mark.parametrize("monitor_failure", [False, True])
+def test_requeue_cancellation_reason_is_task_local(
+    client, database, admitted_start, monkeypatch, monitor_failure
+):
+    _, _, a = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    c = api_submit(client, login(client, "demo-a-peer"))["task_id"]
+    unaffected = sim.claim_head()
+    assert unaffected.task_id == c
+    b = api_submit(client, login(client, "demo-b"))["task_id"]
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    publish(client, {GPU_1: "idle", GPU_2: "idle"})
+    with unreadable_requeue(store, monkeypatch, committed=False):
+        with pytest.raises(RequeueCommitUnknown):
+            sim.recover_claim(**a)
+    key = str(uuid4())
+    cancellations._advance(store, Account("demo-a", "group-a"), a["task_id"], key, "accept")
+
+    def unavailable(*args):
+        raise sqlite3.OperationalError("暂时无法裁决取消")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cancellations, "_decide", unavailable)
+        assert cancellations.recover_cancellations(store)
+    headers = login(client)
+    version, paused = owner_task(client, headers, a["task_id"])
+    assert paused["waiting_reason"] == "requeue_pending"
+    assert paused["additional_waiting_reasons"] == ["cancellation_recovery"]
+    if monitor_failure:
+        publish(client, None)
+        newer, combined = owner_task(client, headers, a["task_id"])
+        assert newer > version and combined["waiting_reason"] == "requeue_pending"
+        assert combined["additional_waiting_reasons"] == [
+            "cancellation_recovery", "gpu_monitoring_failed",
+        ]
+    assert sim.recover_claim(**a) is None
+    if monitor_failure:
+        version, remaining = owner_task(client, headers, a["task_id"])
+        assert version > newer and remaining["waiting_reason"] == "cancellation_recovery"
+        assert remaining["additional_waiting_reasons"] == ["gpu_monitoring_failed"]
+        assert sim.claim_head() == ClaimBlocked("gpu_monitoring_failed")
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+    blocked = retention_state(database)
+    assert blocked["version"] > version
+    assert blocked["blocks"] == [("demo-a", a["task_id"], key)]
+    for account, task, status, reason, eligible in [
+        ("demo-a", a["task_id"], "admitted", "cancellation_recovery", False),
+        ("demo-b", b, "queued", "cancellation_recovery", True),
+        ("demo-a-peer", c, "admitted", None, True),
+    ]:
+        version, row = owner_task(client, login(client, account), task)
+        assert version == blocked["version"] and row["task_id"] == task
+        assert "additional_waiting_reasons" not in row
+        assert (row["status"], row["waiting_reason"], row["can_cancel"]) == (
+            status, reason, eligible)
+        private = {a["task_id"], b, c, key, a["claim_id"], unaffected.claim_id, GPU_1, GPU_2}
+        assert all(value not in str(row) for value in private - {task})
+    assert retention_state(database) == blocked
+    assert not cancellations.recover_cancellations(store)
+    current, row = owner_task(client, login(client), a["task_id"])
+    assert current > blocked["version"] and row["status"] == "cancelled"
+    assert row["waiting_reason"] is None
+    if monitor_failure:
+        # 全局监测失效也撤销了 C 的启动资格，B 不得越过更早的 C。
+        assert sim.claim_head() == ClaimBlocked("requeue_required")
+        assert sim.recover_claim(task_id=c, claim_id=unaffected.claim_id,
+                                 gpu_uuid=unaffected.gpu_uuid) is not None
+        assert sim.claim_head().task_id == c
+    assert sim.claim_head().task_id == b
+
+
+def test_requeue_page_during_lost_response(client, admitted_start, monkeypatch):
+    headers, _, a = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    committed, release, reading = Event(), Event(), Event()
+    connect = store._connect
+
+    def pause_reply():
+        committed.set()
+        assert release.wait(10)
+
+    def traced():
+        db = connect()
+        db.set_trace_callback(lambda sql: reading.set() if sql == "BEGIN" else None)
+        return db
+
+    monkeypatch.setattr(store, "_connect", traced)
+    monkeypatch.setattr(store, "_connect_readonly", deny_read(store._connect_readonly,
+                                                             "verified_requeues"))
+    with ThreadPoolExecutor(2) as pool, lose_commit_reply(
+        store, monkeypatch, committed=True, after_commit=pause_reply
+    ):
+        recovery = pool.submit(sim.recover_claim, **a)
+        try:
+            assert committed.wait(10)
+            listing = pool.submit(client.get, "/api/tasks", headers=headers)
+            assert reading.wait(10)
+        finally:
+            release.set()
+        with pytest.raises(RequeueCommitUnknown):
+            recovery.result(10)
+        response = listing.result(10)
+        # 发布前拒绝混合快照，发布后只接受已提交的核对原因。
+        assert response.status_code == 503 or (
+            response.status_code == 200
+            and response.json()["tasks"][0]["waiting_reason"] == "requeue_pending")
+
+
+def test_requeue_pause_retries_busy_writer(client, database, admitted_start, monkeypatch):
+    headers, _, a = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    connect = store._connect
+    attempts = []
+    with closing(sqlite3.connect(database, autocommit=True)) as holder:
+        def contend():
+            db = connect()
+            attempts.append(db)
+            if len(attempts) == 2:
+                holder.execute("BEGIN IMMEDIATE")
+                db.execute("PRAGMA busy_timeout=0")
+            elif len(attempts) == 3:
+                holder.execute("ROLLBACK")
+            return db
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "_connect", contend)
+            with unreadable_requeue(store, monkeypatch, committed=True):
+                with pytest.raises(RequeueCommitUnknown):
+                    sim.recover_claim(**a)
+        assert len(attempts) == 3
+    assert owner_task(client, headers, a["task_id"])[1]["waiting_reason"] == "requeue_pending"
+    assert sim.recover_claim(**a) is not None
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_requeue_page_on_new_instance(database, monkeypatch, committed):
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        headers = login(client)
+        task = api_submit(client, headers)["task_id"]
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        sim = client.app.state
+        lease = sim.claim_head()
+        a = dict(task_id=task, claim_id=lease.claim_id, gpu_uuid=lease.gpu_uuid)
+        publish(client, {GPU_1: "busy", GPU_2: "idle"})
+        with unreadable_requeue(sim.recover_claim.__self__, monkeypatch, committed=committed):
+            with pytest.raises(RequeueCommitUnknown):
+                sim.recover_claim(**a)
+        version, row = owner_task(client, headers, task)
+        assert row["waiting_reason"] == "requeue_pending"
+    with TestClient(create_app(database), base_url=BASE_URL) as client:
+        current, row = owner_task(client, login(client), task)
+        assert current > version and row["waiting_reason"] == "gpu_monitoring_failed"
+        assert row["status"] == ("queued" if committed else "admitted")
+        assert (history(database)[0][5] is not None) == committed
+        sim = client.app.state
+        publish(client, {GPU_1: "idle", GPU_2: "idle"})
+        assert isinstance(sim.confirm_start(Account("demo-a", "group-a"), **a), StartBlocked)
+        assert (sim.recover_claim(**a) is None) == committed
+        assert sim.claim_head().task_id == task
+
+
+def test_requeue_retry_proven_rollback(client, database, admitted_start, monkeypatch):
+    headers, _, a = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    with unreadable_requeue(store, monkeypatch, committed=False):
+        with pytest.raises(RequeueCommitUnknown):
+            sim.recover_claim(**a)
+    paused = recovery_state(database)
+    with lose_commit_reply(store, monkeypatch, committed=False):
+        with pytest.raises(sqlite3.OperationalError, match="已核实回队事务未提交"):
+            sim.recover_claim(**a)
+    assert recovery_state(database) == paused | {"version": paused["version"] + 1}
+    assert owner_task(client, headers, a["task_id"])[1]["waiting_reason"] is None
+    assert sim.claim_head() == ClaimBlocked("queue_empty")
+    assert sim.recover_claim(**a) == paused["version"] + 2
+
+
+@pytest.mark.parametrize("fault", ["delete", "lost_reply", "cancellation_storage"])
+def test_requeue_pause_clear_faults(client, database, admitted_start, monkeypatch, fault):
+    headers, _, a = admitted_start
+    sim = client.app.state
+    store = sim.recover_claim.__self__
+    publish(client, {GPU_1: "busy", GPU_2: "idle"})
+    with unreadable_requeue(store, monkeypatch, committed=True):
+        with pytest.raises(RequeueCommitUnknown):
+            sim.recover_claim(**a)
+    paused = retention_state(database)
+    if fault == "delete":
+        with closing(sqlite3.connect(database, autocommit=True)) as db:
+            db.execute("""CREATE TRIGGER deny_clear BEFORE DELETE ON requeue_pause
+                          BEGIN SELECT RAISE(IGNORE); END""")
+            with pytest.raises(sqlite3.IntegrityError):
+                sim.recover_claim(**a)
+            db.execute("DROP TRIGGER deny_clear")
+        assert retention_state(database) == paused
+    elif fault == "lost_reply":
+        with lose_commit_reply(store, monkeypatch, committed=True,
+                               target="DELETE FROM requeue_pause"):
+            with pytest.raises(RequeueCommitUnknown):
+                sim.recover_claim(**a)
+        assert retention_state(database) == paused | {"version": paused["version"] + 2}
+    else:
+        store.cancellation_storage_failed = True
+    assert sim.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+    version, row = owner_task(client, headers, a["task_id"])
+    assert row["waiting_reason"] == "requeue_pending"
+    assert sim.recover_claim(**a) == paused["version"] - 1
+    assert retention_state(database) == paused | {"version": version + 1}
+    if fault == "cancellation_storage":
+        assert sim.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+        assert client.get("/api/tasks", headers=headers).status_code == 503
+    else:
+        assert owner_task(client, headers, a["task_id"])[1]["waiting_reason"] == "waiting_dispatch"
 
 
 @pytest.mark.parametrize("scenario", [
@@ -1539,12 +2088,20 @@ def test_requeue_outcome_is_independent_of_new_start_fact(
     else:
         assert sim.recover_claim(**a) is None
         assert before["leases"][0][5] is None and before["requeues"] == []
-    assert recovery_state(database) == before
+    # 只有最后一项未决回队核实后才解除页面阻断，业务记录全部保持。
+    expected = before | {"version": before["version"] + int(condition == "hidden_fact")}
+    assert recovery_state(database) == expected
     result = sim.confirm_start(Account("demo-a", "group-a"), **b)
     if condition in ("ordinary", "hidden_fact"):
         assert isinstance(result, StartConfirmed) and result.task_id == b["task_id"]
     else:
         assert result == StartBlocked("execution_unverified") and recovery_state(database) == before
+    if condition == "other_pending":
+        owner = Account("demo-a", "group-a")
+        assert all(t.waiting_reason == "requeue_pending" for t in store.list_tasks(owner).tasks)
+        assert sim.recover_claim(**b) == before["version"] + 1
+        assert store.task_detail(owner, b["task_id"])[1].task.waiting_reason == "waiting_dispatch"
+        assert recovery_state(database)["requeues"] == [(b["claim_id"], before["version"] + 1)]
 
 
 @pytest.mark.parametrize("replay", [
@@ -1560,7 +2117,9 @@ def test_existing_start_receipt_while_requeue_unknown(
     store = sim.confirm_start.__self__
     owner = Account("demo-a", "group-a")
     if replay != "unconfirmed":
-        with monkeypatch.context() as patch, lose_commit_reply(store, monkeypatch, committed=True):
+        with monkeypatch.context() as patch, lose_commit_reply(
+            store, monkeypatch, committed=True, target="INSERT INTO simulated_start_events"
+        ):
             patch.setattr(store, "_connect_readonly", deny_read(store._connect_readonly,
                                                                 "simulated_start_events"))
             with pytest.raises(StartCommitUnknown):
@@ -1656,6 +2215,14 @@ def test_requeue_unknown_until_exact_readback(
             with pytest.raises(RequeueCommitUnknown):
                 sim.recover_claim(**a)
         observed = recovery_state(database)
+        assert observed["version"] == before["version"] + int(committed) + 1
+        listing = client.get("/api/tasks", headers=headers).json()
+        assert int(listing["snapshot_version"]) == observed["version"]
+        for task in listing["tasks"]:
+            assert task["waiting_reason"] == "requeue_pending"
+            assert client.get(f"/api/tasks/{task['task_id']}", headers=headers).json() == {
+                "snapshot_version": listing["snapshot_version"], "task": task,
+            }
         if action == "cancel":
             unavailable = False  # The cancellation receipt is readable again.
             receipt = client.post(f"/api/tasks/{a['task_id']}/cancellations/{uuid4()}",
@@ -1686,15 +2253,17 @@ def test_requeue_unknown_until_exact_readback(
     # This single matching invocation verifies the original outcome and, if appropriate, retries.
     version = sim.recover_claim(**a)
     verified = recovery_state(database)
+    assert verified["version"] == observed["version"] + 1
     if action == "cancel":
-        assert version is None and verified == observed
+        assert version is None and verified == observed | {"version": observed["version"] + 1}
+        assert verified["tasks"][0][1] == "cancelled" and not verified["requeues"]
     else:
-        assert version == before["version"] + 1
+        assert version == before["version"] + (1 if committed else 2)
         assert verified["leases"] == [
             (*before["leases"][0][:5], version, 1, 0, "not_started", 0), before["leases"][1],
         ]
         assert verified["requeues"] == [(a["claim_id"], version)]
-        assert verified["version"] == version
+        assert verified["version"] == version + (2 if committed else 0)
     assert sim.recover_claim(**a) is None and recovery_state(database) == verified
     if action != "cancel":
         assert sim.claim_head().task_id == a["task_id"]
@@ -1740,7 +2309,7 @@ def test_requeue_commit_faults(client, database, admitted_start, monkeypatch, fa
             return getattr(self.db, name)
 
         def execute(self, sql, parameters=()):
-            if sql == "COMMIT":
+            if sql == "COMMIT" and self.db is writers[0]:
                 assert recovery_state(database) == before
                 if fault == "rollback":
                     raise sqlite3.OperationalError("open transaction")
@@ -1772,7 +2341,8 @@ def test_requeue_commit_faults(client, database, admitted_start, monkeypatch, fa
         else:
             with pytest.raises(RequeueCommitUnknown):
                 sim.recover_claim(**request)
-        assert len(writers) == 1 and bool(reads) == (fault != "rollback")
+        assert len(writers) == 1 + int(fault == "read_outage")
+        assert bool(reads) == (fault != "rollback")
     if fault == "read_outage":
         assert store.claim_head() == ClaimBlocked("gpu_visibility_unknown")
     if fault in ("lost_commit", "rollback"):
