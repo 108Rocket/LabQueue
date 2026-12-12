@@ -8,7 +8,7 @@
 
 **实验 A 进度**　2026-12-07，Vamsinger 完成两路首次交付并归档[源码、会话与统一首审材料](docs/experiments/experiment-a-2026-12-07/README.md)。当时首审和指标统计尚未完成。12 月 12 日，[实验 A 归档复审](docs/closeout/experiment-a-verification.md#独立复审结论)通过。可查阅[实验方案](docs/experiment-a.md)和[五项指标与结论](docs/closeout/experiment-a-results.md)。
 
-**2026-12-13 · 第七阶段验收**　[候选版本 de6bafd 的验收记录](docs/closeout/acceptance-de6bafd/README.md)收录 346 项 Python 测试、119 项页面测试、Chrome 截图、十类课程产物和[故障限制](docs/closeout/acceptance-de6bafd/risk-check.md)。[进度表](docs/course-closeout-status.md)跟踪最终复核、合入与交付回执。
+**2026-12-13 · 第七阶段验收**　[候选版本 de6bafd 的验收记录](docs/closeout/acceptance-de6bafd/README.md)收录 346 项 Python 测试、119 项页面测试、Chrome 截图、十类课程产物和[故障限制](docs/closeout/acceptance-de6bafd/risk-check.md)。[GitHub 交付回执](docs/closeout/delivery-receipt.md)列出版本、独立复核和证据局限。
 
 **2026-12-13 · 回队专项复验通过**　列表和详情可以同时说明原卡保留和监测异常。[专项评估与复跑方法](docs/closeout/a1-a2-assessment.md)记录了已验证的场景和未覆盖的故障。[课程收尾进度](docs/course-closeout-status.md)单列最终版本验收和 GitHub 交付。
 
@@ -52,7 +52,7 @@ $env:LABQUEUE_DEMO_B_PASSWORD = Read-Host '为 demo-b 设置本地模拟密码'
 
 当前[十类产物索引](docs/closeout/acceptance-de6bafd/README.md#f17-课程产物与可追溯性)与[历史里程碑核对](docs/closeout/final-delivery.md)分开保存。
 
-2026-12-13 核对 [Sprint 状态](_bmad-output/implementation-artifacts/sprint-status.yaml)及故事卡，**4 个 Epic 和 16 个 Story 均为 done**。[五项复盘行动](retrospective.md#epic-4-复盘行动核对)另行跟踪，[M4 最终交付](docs/course-closeout-status.md)仍在进行。Story 4.6 已独立复审，并于 2026-12-01 通过 [PR #20](https://github.com/108Rocket/LabQueue/pull/20) 合入 `main@1df2862`。
+2026-12-13 核对 [Sprint 状态](_bmad-output/implementation-artifacts/sprint-status.yaml)及故事卡，**4 个 Epic 和 16 个 Story 均为 done**。[五项复盘行动](retrospective.md#epic-4-复盘行动核对)另行跟踪，[M4 进度表](docs/course-closeout-status.md)分别记录 GitHub 交付及组员签收状态。Story 4.6 已独立复审，并于 2026-12-01 通过 [PR #20](https://github.com/108Rocket/LabQueue/pull/20) 合入 `main@1df2862`。
 
 | 已完成的 Story | 模拟功能与验收范围 |
 | --- | --- |

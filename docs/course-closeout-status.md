@@ -1,10 +1,10 @@
 # LabQueue 课程收尾进度
 
-2026-12-12（北京时间）接手时基线为 [main @ 5d18c80](https://github.com/108Rocket/LabQueue/commit/5d18c80749ee7ad9f9d8b45f5343e883fba087c2)，实验 A 复验基线为 [main @ 62420da](https://github.com/108Rocket/LabQueue/commit/62420da5e8389af9c73e4538ebbd0293a6ebc2c0)。**16 个模拟 Story 均已完成，M4 最终交付仍在进行。** [Sprint 状态](../_bmad-output/implementation-artifacts/sprint-status.yaml) · [课程要求](course-requirements.md) · [第七阶段候选验收及十类产物](closeout/acceptance-de6bafd/README.md)
+2026-12-12（北京时间）接手时基线为 [main @ 5d18c80](https://github.com/108Rocket/LabQueue/commit/5d18c80749ee7ad9f9d8b45f5343e883fba087c2)，实验 A 复验基线为 [main @ 62420da](https://github.com/108Rocket/LabQueue/commit/62420da5e8389af9c73e4538ebbd0293a6ebc2c0)。**16 个模拟 Story 均已完成，GitHub 交付版本及核对依据见[最终交付回执](closeout/delivery-receipt.md)。** [Sprint 状态](../_bmad-output/implementation-artifacts/sprint-status.yaml) · [课程要求](course-requirements.md) · [第七阶段候选验收及十类产物](closeout/acceptance-de6bafd/README.md)
 
 **本轮由 Vamsinger 接手剩余工作。** 表中保留原分工，实际执行人以各项证据为准。新做的检查按真实操作者和日期另记。个人声明、真实用户意见和他人复核只引用已有记录或本人新提供的事实。
 
-24 项内部任务中，2 项已完成，16 项待复核，3 项进行中，1 项待核实，2 项未开始。勾选条件沿用原表，须有成果、验证、他人复核和远端 main 合入记录。已合入的材料可直接复用。缺少原分工的接单记录时保留缺口，不要求重做已验证的工作。组内复核与课程硬性要求分开判断。
+24 项内部任务中，4 项已完成，16 项待复核，3 项进行中，1 项待核实。原分工下的成员验收仍按实际签收记录统计。F18、F19 由 Vamsinger 接手，勾选记录 GitHub 交付操作、独立 Codex 复核和远端核对，不代表原分工中的成员已签字。F19 在 [PR #34](https://github.com/108Rocket/LabQueue/pull/34) 合入并核对后生效。已合入的材料可直接复用。缺少原分工的接单记录时保留缺口，不要求重做已验证的工作。组内复核与课程硬性要求分开判断。
 
 | 完成 | 编号 | 任务 | 原主责 | 原复核 | 状态 | 已有成果及合入记录 | 接手后还要做什么 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -27,17 +27,17 @@
 | [ ] | F12 | 实验五项指标与结论 | Clever | 108Rocket | 待复核 | [#24][p24] [五项指标及规划成本局限][exp] | [复算][recheck]确认两项计数同源。Y 修复交互轮数及投入人时缺测，已披露 |
 | [ ] | F13 | 文档、规则与团队状态 | 108Rocket | Clever、rare | 进行中 | [PR #32][p32] 已合入第六阶段文档修正，项目上下文、使用指南和 Sprint 已同步 | 核对[贡献声明缺口](closeout/contributors/README.md#尚待核实)，不代填配置 |
 | [ ] | F14 | 课程复盘 | Clever | 108Rocket、rare | 待复核 | [项目复盘](../retrospective.md)已补规划成本、实验分工和行动状态，见 [PR #32][p32] | 原分工的组员签收待核实，保留延期边界 |
-| [ ] | F15 | 最终技术验收 | Clever | 108Rocket | 待复核 | [候选技术验收][tech7] · Python 346/346、页面 119/119，安装、启动、Ruff 及两项 NFR 对应用例通过 | 独立复核结果与[延期风险补查](closeout/acceptance-de6bafd/risk-check.md)，合入后核对运行文件差异 |
-| [ ] | F16 | 最终使用入口 | rare | Clever | 待复核 | [使用入口回执](closeout/receipts/F16.md) · [Chrome 自动化及 24 条故障路径][ui7] | 交叉复核候选与人工走查的范围，自动化不代签本人意见 |
-| [ ] | F17 | 十类产物与交付门槛 | 108Rocket | Clever | 待复核 | [十类产物及证据][docs7] · 已核对实验 A、截图、历史链接及来源限制 | 复核归档可访问性、未核实配置与例外，区分内部签收和课程要求 |
-| [ ] | F18 | 最终合入与远端核对 | 108Rocket | Clever | 未开始 | 第六阶段 [PR #32][p32] 合入 `de6bafd`，作为本次技术验收对象 | 第七阶段材料复核后提交并合入，核对远端 main、PR 和关键文件 |
-| [ ] | F19 | 最终进度与交付回执 | 108Rocket | Clever | 未开始 | 候选版本记录已保留，尚无最终交付回执 | 按实际交付 PR 和远端最终提交核验，登记证据、例外及可访问性 |
+| [ ] | F15 | 最终技术验收 | Clever | 108Rocket | 待复核 | [候选技术验收][tech7] · Python 346/346、页面 119/119，安装、启动、Ruff 及两项 NFR 对应用例通过 | [定向复核](closeout/delivery-receipt.md)通过，运行文件无变化，原分工组员签收待核实 |
+| [ ] | F16 | 最终使用入口 | rare | Clever | 待复核 | [使用入口回执](closeout/receipts/F16.md) · [Chrome 自动化及 24 条故障路径][ui7] | 独立复核已区分自动化和本人走查，组员交叉签收待核实 |
+| [ ] | F17 | 十类产物与交付门槛 | 108Rocket | Clever | 待复核 | [十类产物及证据][docs7] · 已核对实验 A、截图、历史链接及来源限制 | 已核对公开入口和声明局限，组员签收待核实 |
+| [x] | F18 | 最终合入与远端核对 | 108Rocket | Clever | 已完成 | [PR #33](https://github.com/108Rocket/LabQueue/pull/33) 合入 `825c59d`，[F18 回执](closeout/delivery-receipt.md) | 已核对远端 main、文件树、8 个公开入口及运行文件差异 |
+| [x] | F19 | 最终进度与交付回执 | 108Rocket | Clever | 已完成 | [PR #34](https://github.com/108Rocket/LabQueue/pull/34) · [版本定位及交付限制](closeout/delivery-receipt.md#f19-最终进度与版本定位) | 以合并记录和远端核验为准，未确认的事实单列 |
 
 ## 第七阶段核对 · 2026-12-13
 
 第六阶段的三类修订已随 [PR #32][p32] 合入。以 [de6bafd](https://github.com/108Rocket/LabQueue/commit/de6bafdae0c833b675eea6ca55d529a37674182f) 为技术候选，Codex 复跑安装、全量测试及 Chrome 自动化。F15–F17 的[证据包](closeout/acceptance-de6bafd/README.md)已完成[独立复审和三项修正](closeout/acceptance-de6bafd/README.md#独立复审与修正)，交付合入另见 F18、F19。历史验收数字保留在原记录中。
 
-本轮复核了三类问题。第一，已补查 [D1 提示偏差和 D2 暂时不可读](closeout/acceptance-de6bafd/risk-check.md) 的适用边界。第二，已核对实验 A 的[锁文件替代入口](closeout/experiment-a-verification.md#首交依赖锁文件)及历史引用。第三，保留 G-C、F07-C、F07-I 及组员签收中仍无法核实的事实。候选通过技术检查不代表组员已签收或 M4 已完成。
+本轮复核了三类问题。第一，已补查 [D1 提示偏差和 D2 暂时不可读](closeout/acceptance-de6bafd/risk-check.md) 的适用边界。第二，已核对实验 A 的[锁文件替代入口](closeout/experiment-a-verification.md#首交依赖锁文件)及历史引用。第三，保留 G-C、F07-C、F07-I 及组员签收中仍无法核实的事实。GitHub 交付记录不能代替组员签收或教师认定。
 
 ## 第六阶段核对 · 2026-12-13
 
