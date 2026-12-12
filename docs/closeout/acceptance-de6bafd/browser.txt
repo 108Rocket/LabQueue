@@ -1,0 +1,15 @@
+Chrome 158.0.8127.109
+PASS live UI submission, queue 1/2, owner-only lists, keyboard cancel, status focus, queue moves, other owner detail hidden
+PASS snapshot replay write gpu_monitoring_failed list+detail
+PASS snapshot replay write gpu_observation_expired list+detail
+PASS snapshot replay write gpu_visibility_unknown list+detail
+PASS snapshot replay commit gpu_monitoring_failed list+detail
+PASS snapshot replay commit gpu_observation_expired list+detail
+PASS snapshot replay commit gpu_visibility_unknown list+detail
+PASS snapshot replay committed gpu_monitoring_failed list+detail
+PASS snapshot replay committed gpu_observation_expired list+detail
+PASS snapshot replay committed gpu_visibility_unknown list+detail
+PASS snapshot replay retried gpu_monitoring_failed list+detail
+PASS snapshot replay retried gpu_observation_expired list+detail
+PASS snapshot replay retried gpu_visibility_unknown list+detail
+PASS 24 UI views with fixture data

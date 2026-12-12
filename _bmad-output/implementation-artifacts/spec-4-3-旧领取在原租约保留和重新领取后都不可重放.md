@@ -94,7 +94,7 @@ Windows 本地，锁定依赖，Python 3.12.15。完成审查修正后，`uv run
 
 ### 独立复审 P2 修复 · 基线 d238a2d
 
-复审发现，匹配的启动事件可证明任务曾经启动，但基线仍会在两类矛盾记录上接受心跳。修复在 `report_heartbeat` 取得 `BEGIN IMMEDIATE` 写权后的资格查询中增加两项排除条件：当前领取 ID 已有回队回执，或当前任务 ID 已有终态结果。两项检查均在同刻心跳回执和更新时间之前执行。旧领取的合法回执仍保留。[完整独立复审](codex://threads/01a230d2-dfa1-7a90-b2cb-00c8c0d00079)
+复审发现，匹配的启动事件可证明任务曾经启动，但基线仍会在两类矛盾记录上接受心跳。修复在 `report_heartbeat` 取得 `BEGIN IMMEDIATE` 写权后的资格查询中增加两项排除条件：当前领取 ID 已有回队回执，或当前任务 ID 已有终态结果。两项检查均在同刻心跳回执和更新时间之前执行。旧领取的合法回执仍保留。[PR #17 文件变更](https://github.com/108Rocket/LabQueue/pull/17/files)
 
 **相同测试的新旧对照。** 从 Git 导出 `d238a2d` 的源码，确认导入路径后，用最终版本的仓库测试运行 `uv run --locked python -m pytest -q tests/test_dispatch.py -k heartbeat_after_requeue_checks_current_evidence`。基线 2 项失败、1 项通过，修复后 3 项全过。每例独立建库，由 A 合法回队、同身份重领 GPU 1 并启动，在模拟时刻 2 成功上报。注入连接显式核验外键已开启，三例的 `PRAGMA foreign_key_check` 均返回空集。用户要求的两条反例及合法历史对照现已纳入仓库。
 
@@ -110,7 +110,7 @@ Windows 本地，锁定依赖，Python 3.12.15。完成审查修正后，`uv run
 
 ### 最终独立验收 · 2026-12-01
 
-独立复验在 `144525f` 上关闭心跳校验 P2，未发现本次修复引入回归。结合原独立复审对原租约保留、换卡及同身份同卡重领后旧请求重放的验证，完整 Story 4.3 在约定范围内无已知合并阻塞。此前故事卡的 `done` 表示构建完成，Sprint 的 `review` 表示等待独立验收。现已验收通过，两处统一为 `done`。[原独立复审](codex://threads/01a230d2-dfa1-7a90-b2cb-00c8c0d00079) · [最终独立复验](codex://threads/01a2314e-0f6e-7052-87e2-b2aa6498a566)
+独立复验在 `144525f` 上关闭心跳校验 P2，未发现本次修复引入回归。结合原独立复审对原租约保留、换卡及同身份同卡重领后旧请求重放的验证，完整 Story 4.3 在约定范围内无已知合并阻塞。此前故事卡的 `done` 表示构建完成，Sprint 的 `review` 表示等待独立验收。现已验收通过，两处统一为 `done`。[Story 4.3 合入记录](https://github.com/108Rocket/LabQueue/pull/17) · [合入差异](https://github.com/108Rocket/LabQueue/pull/17/files)
 
 | 独立复验项目 | 结果 |
 |---|---|

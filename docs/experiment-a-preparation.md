@@ -29,4 +29,4 @@ X 48 个输入文件，Y 20 个；其中 18 个共同历史文件的内容哈希
 
 ## 下一步
 
-按[统一首审说明](experiments/experiment-a-2026-12-07/first-delivery/README.md)分别审查两份固定首交，再决定必要修复、复验和指标统计。原实验包仍在操作者本机 E:/LabQueue-Experiment-A/prep-20261206/；协作者可直接从仓库取得归档，无须访问该路径。不得将实验源码覆盖主项目。
+按[统一首审说明](experiments/experiment-a-2026-12-07/first-delivery/README.md)分别审查两份固定首交，再决定必要修复、复验和指标统计。原实验包在操作者本机，协作者可直接从仓库取得归档。两路锁文件的[校验与访问说明](closeout/experiment-a-verification.md#首交依赖锁文件)已补充。不得将实验源码覆盖主项目。

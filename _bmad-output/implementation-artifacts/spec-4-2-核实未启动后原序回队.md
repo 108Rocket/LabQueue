@@ -94,7 +94,7 @@ context: ['{project-root}/_bmad-output/implementation-artifacts/epic-4-context.m
 
 ### 独立复审退回与修复 · 2026-12-01
 
-独立复审在 `ada4359` 上发现三项问题。回队回执不可读时，普通保留补记可因租约已释放或已标记待核对而提前解除阻断；实际回滚后，原恢复入口会跳过再次核对；任务重领后，取消资格与裁决会遗漏已释放的历史领取。复审将三项列为合并前修复项。[完整独立复审会话](codex://threads/01a22fa7-b2c1-7a63-9700-b665db1294f7)
+独立复审在 `ada4359` 上发现三项问题。回队回执不可读时，普通保留补记可因租约已释放或已标记待核对而提前解除阻断；实际回滚后，原恢复入口会跳过再次核对；任务重领后，取消资格与裁决会遗漏已释放的历史领取。复审将三项列为合并前修复项。[PR #16 文件变更](https://github.com/108Rocket/LabQueue/pull/16/files)
 
 **修复前后对照。** 在独立目录检出 `ada4359` 的源码，复制本次回归测试，仅将该目录的 src 加入 Python 导入路径。同一组 19 个参数化用例在旧源码上 11 项失败、8 项通过，修复后 19 项全部通过。可在本地锁定环境中运行 `uv run --locked pytest -q tests/test_dispatch.py -k "requeue_unknown_until_exact_readback or requeue_commit_faults or cancellation_after_two_recoveries"` 复验。
 
@@ -110,7 +110,7 @@ context: ['{project-root}/_bmad-output/implementation-artifacts/epic-4-context.m
 
 ### 第二次独立复验与修复 · 基线 db4c070
 
-独立复验确认，原 P1（提交未知期间放行新领取或新启动）在共享实例内已关闭，原取消资格 P2（重领后遗漏历史回执）已关闭。原恢复入口 P2 的首次读取失败用例已关闭，但在执行证据变化后仍有反例。此外，回队门禁引入了遮住另一卡已提交启动回执的 P2。[完整独立复验](codex://threads/01a22fc3-49c9-79d2-a393-30eee318ebff)
+独立复验确认，原 P1（提交未知期间放行新领取或新启动）在共享实例内已关闭，原取消资格 P2（重领后遗漏历史回执）已关闭。原恢复入口 P2 的首次读取失败用例已关闭，但在执行证据变化后仍有反例。此外，回队门禁引入了遮住另一卡已提交启动回执的 P2。[PR #16 文件变更](https://github.com/108Rocket/LabQueue/pull/16/files)
 
 在独立导出的 `db4c070` 源码上重跑复验脚本：A 实际回滚且原租约未释放、无回执，隐藏执行证据后，原请求抛出 RequeueCommitUnknown，B 的新启动被拒。另一例中，B 的模拟启动已经提交，回执丢失后可从库中核实原确认；制造 A 回队提交未知后，B 的匹配重放返回 execution_unverified。
 
@@ -129,7 +129,7 @@ context: ['{project-root}/_bmad-output/implementation-artifacts/epic-4-context.m
 
 ### 当前领取的取消校验 · 基线 5aa5111
 
-独立复验确认，上一轮的两项 P2（已回滚请求的结果核对与当前资格分离、已提交启动的只读回执重放）均已关闭。此次退回只涉及当前领取尚未释放却已有回队回执时的取消资格。[完整独立复验](codex://threads/01a22ffe-3164-76e0-abf0-86a2e580b6aa)
+独立复验确认，上一轮的两项 P2（已回滚请求的结果核对与当前资格分离、已提交启动的只读回执重放）均已关闭。此次退回只涉及当前领取尚未释放却已有回队回执时的取消资格。[PR #16 文件变更](https://github.com/108Rocket/LabQueue/pull/16/files)
 
 在独立导出的 5aa5111 上重跑复验脚本。A 合法回队两次再重领，注入关联当前领取的回执。启用外键且 foreign_key_check 为空时，两页仍给出可取消，实际 HTTP 取消把普通领取的释放版本从 NULL 写为 13（矛盾回执版本为 11）；真实回队事务已回滚、其提交结果仍待核对时，释放版本被写为 16（回执版本为 14）。这两组版本数仅描述上述临时模拟的执行顺序。
 
@@ -149,7 +149,7 @@ context: ['{project-root}/_bmad-output/implementation-artifacts/epic-4-context.m
 
 ### 最终独立验收 · 2026-12-01
 
-最终独立复验在 `45875b7` 上关闭了“当前领取的矛盾回执仍允许取消”这一 P2。结合此前独立复验，Story 4.2 在单工作进程、共享 `SubmissionStore` 的本地双卡模拟范围内已无已知合并阻塞。此前故事卡的 `done` 表示构建完成，Sprint 的 `review` 表示等待独立验收；本次验收通过后，两处状态统一为 `done`。[最终独立复验会话](codex://threads/01a23017-5b7d-7191-9fe7-ce49a5ff4aff)
+最终独立复验在 `45875b7` 上关闭了“当前领取的矛盾回执仍允许取消”这一 P2。结合此前独立复验，Story 4.2 在单工作进程、共享 `SubmissionStore` 的本地双卡模拟范围内已无已知合并阻塞。此前故事卡的 `done` 表示构建完成，Sprint 的 `review` 表示等待独立验收；本次验收通过后，两处状态统一为 `done`。[PR #16 文件变更](https://github.com/108Rocket/LabQueue/pull/16/files)
 
 | 独立复验项目 | 实测结果 |
 |---|---|

@@ -1,0 +1,4 @@
+{'status': 'ok', 'stage': 'simulated-submission', 'gpu_monitoring': 'not-implemented', 'gpu_execution_enabled': False}
+PASS health, HTML, OpenAPI, demo accounts, FIFO 1/2, owner tasks, monitor pause
+PASS cancel A, B now 1
+PASS restart, owner receipt, cancellation and queue persist

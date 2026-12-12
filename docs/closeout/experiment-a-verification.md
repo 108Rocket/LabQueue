@@ -10,6 +10,12 @@
 
 复审核对了输入清单、原始会话、两份首交、测试断言、Y 补丁与指标。另在内存 SQLite 中将持久版本从 2 改为 17，队位保持 1。X 和修复后的 Y 都读到 17，原始 Y 仍缺版本。此项是复审方的补充 SQL 检查，独立于下方五组复跑。复审方没有重跑五套环境，也没有改变历史首审结论。
 
+## 首交依赖锁文件
+
+首交包中冻结的架构文档按原工程位置引用 `../../uv.lock`，单独浏览归档时该路径会失效。可直接查看[候选版本的相同锁文件](https://github.com/108Rocket/LabQueue/blob/de6bafdae0c833b675eea6ca55d529a37674182f/uv.lock)，或从 [X 首交包](../experiments/experiment-a-2026-12-07/first-delivery/X/source.zip) 和 [Y 首交包](../experiments/experiment-a-2026-12-07/first-delivery/Y/source.zip) 根目录读取 `uv.lock`。
+
+2026-12-13 逐字节核对三份文件，SHA-256 均为 `5a1b5b1aebc7e9af39fe9097fa4ea01e48fd7b849338ffd0e478c9d34b2f8ca3`。保留冻结材料及其原始引用，41 份文件仍与[归档清单](../experiments/experiment-a-2026-12-07/SHA256.json)一致。归档内的待办说明反映首交时点，后续结论见[五项指标与局限](experiment-a-results.md)。
+
 ## 输入、时序与可比性
 
 - 对照[外层清单][outer]的 41 项和[首交清单][inner]的 24 项，逐项 SHA-256 相符。两份清单范围重叠，数量不相加。两路 ZIP 注释与各自收据的提交号一致，源码压缩包及脱敏对话的哈希与收据相符。

@@ -109,7 +109,7 @@ context: ['{project-root}/_bmad-output/implementation-artifacts/epic-4-context.m
 
 ## 最终独立验收 · 2026-12-01
 
-**Story 4.6 独立复审通过，在本地双卡模拟与应用进程故障范围内无已知合并阻塞。** 四个审查层核对了 `a731b33..453501a`。收尾前已核实 HEAD 为 `453501a6be2740127a64d74f2add5ca40e3d403c`，暂存区和工作区干净，代码、测试与复审对象一致。故事卡与 Sprint 的 Story 4.6 均为 `done`。[独立复审原文](codex://threads/01a231f9-f795-78a0-b505-639f137c31d3)
+**Story 4.6 独立复审通过，在本地双卡模拟与应用进程故障范围内无已知合并阻塞。** 四个审查层核对了 `a731b33..453501a`。收尾前已核实 HEAD 为 `453501a6be2740127a64d74f2add5ca40e3d403c`，暂存区和工作区干净，代码、测试与复审对象一致。故事卡与 Sprint 的 Story 4.6 均为 `done`。[PR #20 文件变更](https://github.com/108Rocket/LabQueue/pull/20/files)
 
 | 独立验证 | 结果 |
 |---|---|
