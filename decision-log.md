@@ -152,13 +152,13 @@
 
 **触发**　UX 设计评审 [PR #2 第 1 轮 Q3][uxq3]，由 Vamsinger 评审列表、详情和流程图。
 
-**建议**　UX 草稿要求在启动与取消证据不足时，两页统一显示“启动状态待核对，取消尚未确认”。草稿没有说明为何把从未发起取消的情况也包括在内。
+**建议**　[UX 初稿](https://github.com/108Rocket/LabQueue/blob/7ccf7a8a3d13b167dd26c58d0f437644360499f2/_bmad-output/planning-artifacts/ux-designs/ux-LabQueue-2026-11-19/EXPERIENCE.md#L44-L50)在证据不足时，让列表和详情统一显示“启动状态待核对，取消尚未确认”。[初稿的判断依据](https://github.com/108Rocket/LabQueue/blob/7ccf7a8a3d13b167dd26c58d0f437644360499f2/_bmad-output/planning-artifacts/ux-designs/ux-LabQueue-2026-11-19/EXPERIENCE.md#L103)是，超时、刷新或监测恢复都无法证明取消成功，两页应等到权威结果再更新。初稿没有解释为何在从未发起取消时也要显示取消提示。
 
-**判断**　我们要求修改文案。仅有启动事实未知，不能暗示用户已经发起取消。仅在取消请求确实存在且结果未知时显示“取消尚未确认”。依据 FR-03、FR-05、FR-07、AC-08。
+**判断**　Vamsinger 在 [Q3 评审][uxq3] 中**否决统一提示**。依据 FR-03、FR-05、FR-07 和 AC-08，启动状态未知不能证明用户发起过取消。未发起时只显示“启动状态待核对”，有取消请求且结果未知时才加上“取消尚未确认”。
 
-**结果**　[2d9a2e8] 修改 EXPERIENCE.md、wireframes.md 中的状态行及流程图。
+**结果**　[2d9a2e8] 修改 `EXPERIENCE.md`、`wireframes.md` 的列表、详情和流程图，按是否有取消请求分成两条展示规则。
 
-**验证**　对比 [Q3 原评论][uxq3] 和 [2d9a2e8] 的前后差异，原先统一的提示已拆为两种状态。此项验证针对设计文档，服务端取消行为见 [Story 3.2][s32]。
+**验证**　对照[原稿状态表](https://github.com/108Rocket/LabQueue/blob/7ccf7a8a3d13b167dd26c58d0f437644360499f2/_bmad-output/planning-artifacts/ux-designs/ux-LabQueue-2026-11-19/EXPERIENCE.md#L84)和[修订后的两行规则](https://github.com/108Rocket/LabQueue/blob/2d9a2e8e92d14116035c44d70b485ef013eda049/_bmad-output/planning-artifacts/ux-designs/ux-LabQueue-2026-11-19/EXPERIENCE.md#L85-L86)，两页都已区分“未发起”和“已发起但结果未知”。[修订后的走查场景](https://github.com/108Rocket/LabQueue/blob/2d9a2e8e92d14116035c44d70b485ef013eda049/_bmad-output/planning-artifacts/ux-designs/ux-LabQueue-2026-11-19/EXPERIENCE.md#L139)也覆盖两种情况。此处核对的是设计文档，服务端取消行为见 [Story 3.2][s32]。
 
 ## D-013 2026-11-26 否决将单笔取消恢复失败延期到 Story 3.3
 
