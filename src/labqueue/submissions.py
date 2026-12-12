@@ -100,7 +100,13 @@ class TaskView(BaseModel):
     queued_at: datetime
     status: str
     queue_position: int | None
-    waiting_reason: WaitingReason | Literal["requeue_required"] | None
+    waiting_reason: WaitingReason | Literal[
+        "requeue_required", "requeue_pending", "cancellation_recovery"
+    ] | None
+    additional_waiting_reasons: list[Literal[
+        "gpu_monitoring_failed", "gpu_observation_expired", "gpu_visibility_unknown",
+        "cancellation_recovery",
+    ]] = Field(default_factory=list, exclude_if=lambda reasons: not reasons)
     failure_reason: Literal["oom"] | None = Field(default=None, exclude_if=lambda v: v is None)
     execution_fact: StartFact | None = Field(default=None, exclude_if=lambda v: v is None)
     reconciliation_pending: bool | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -132,10 +138,23 @@ class CommitUncertain(Exception):
     """需要关闭原连接并从已提交快照核对写入。"""
 
 
+class _RequeueRolledBack(sqlite3.OperationalError):
+    """重试确定未提交，退出写事务后仅清理对应尝试。"""
+
+    def __init__(self, claim_id: str, binding: tuple[str, str, int],
+                 failure: sqlite3.Error | None = None) -> None:
+        super().__init__("已核实回队事务未提交")
+        self.claim_id = claim_id
+        self.binding = binding
+        self.failure = failure
+
+
 class SubmissionStore:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._execution_lock = Lock()
+        # 仅串行化回队提交与页面首读。取消裁决持有执行锁时页面仍可读。
+        self._requeue_snapshot_lock = Lock()
         self._unverified_retention: set[str] = set()
         self._pending_requeues: dict[str, tuple[str, str, int]] = {}
         self.cancellation_storage_failed = False
@@ -280,6 +299,9 @@ class SubmissionStore:
                     snapshot_version INTEGER NOT NULL
                 );
                 INSERT OR IGNORE INTO queue_state VALUES (1, 0, 0);
+                CREATE TABLE IF NOT EXISTS requeue_pause (
+                    id INTEGER PRIMARY KEY CHECK (id = 1)
+                );
                 CREATE TABLE IF NOT EXISTS tasks (
                     task_id TEXT PRIMARY KEY NOT NULL,
                     owner_id TEXT NOT NULL,
@@ -327,6 +349,8 @@ class SubmissionStore:
                 "SELECT claim_id FROM gpu_leases WHERE released_version IS NULL"
             )]
             self._unverified_retention.update(active)
+            # 页面标记只反映本实例的门禁，随启动代际轮换恢复。
+            self._set_requeue_pause(db, bool(self._pending_requeues))
             publisher.commit_rotation(db)
         # A storage outage on one claim must not roll back rotation or unrelated recovery.
         try:
@@ -385,44 +409,110 @@ class SubmissionStore:
                 return committed
         raise ClaimCommitUnknown(claim_id) from commit_error
 
+    @staticmethod
+    def _set_requeue_pause(
+        db: sqlite3.Connection, paused: bool, *, versioned: bool = False
+    ) -> None:
+        """只发布汇总门禁。重试已回队时复用其同事务的版本。"""
+        current = db.execute("SELECT EXISTS(SELECT 1 FROM requeue_pause)").fetchone()[0]
+        if current == paused:
+            return
+        statement = ("INSERT INTO requeue_pause VALUES (1)" if paused
+                     else "DELETE FROM requeue_pause")
+        if db.execute(statement).rowcount != 1:
+            raise sqlite3.IntegrityError("无法变更回队核对标记")
+        if not versioned and db.execute(
+            "UPDATE queue_state SET snapshot_version=snapshot_version+1 WHERE id=1"
+        ).rowcount != 1:
+            raise sqlite3.IntegrityError("无法推进回队核对版本")
+
+    def _publish_requeue_pause(self, rollback: _RequeueRolledBack | None) -> None:
+        # 退出原写事务和实例锁后再申请写权。竞争者可能已经核实了该次提交。
+        for attempt in range(2):
+            try:
+                with self.execution_writer() as db, self._requeue_snapshot_lock:
+                    pending = self._pending_requeues
+                    # 同一领取可再次尝试相同版本，只解除刚刚核实的那次尝试。
+                    clear = (rollback is not None
+                             and pending.get(rollback.claim_id) is rollback.binding)
+                    self._set_requeue_pause(db, len(pending) > (1 if clear else 0))
+                    db.execute("COMMIT")
+                    if clear:
+                        del pending[rollback.claim_id]
+                return
+            except sqlite3.OperationalError as error:
+                if attempt or getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
+                    raise
+
     def recover_claim(self, *, task_id: str, claim_id: str, gpu_uuid: str) -> int | None:
-        """Return the new requeue version, or None if this exact claim cannot be requeued."""
-        try:
-            return self._recover_claim(task_id, claim_id, gpu_uuid)
-        except sqlite3.OperationalError as error:
-            if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
-                raise
-            return self._recover_claim(task_id, claim_id, gpu_uuid)
+        """结果未知时由受信调用方携原绑定重试。返回回队回执版本，非最新页面版本。"""
+        for attempt in range(2):
+            try:
+                return self._recover_claim(task_id, claim_id, gpu_uuid)
+            except (RequeueCommitUnknown, _RequeueRolledBack) as outcome:
+                try:
+                    self._publish_requeue_pause(
+                        outcome if isinstance(outcome, _RequeueRolledBack) else None
+                    )
+                except (sqlite3.Error, OSError) as error:
+                    raise RequeueCommitUnknown("无法发布回队核对状态") from error
+                if not isinstance(outcome, _RequeueRolledBack) or outcome.failure is None:
+                    raise
+                failure = outcome.failure
+            except sqlite3.OperationalError as error:
+                failure = error
+            if attempt or getattr(failure, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
+                raise failure
 
     def _recover_claim(self, task_id: str, claim_id: str, gpu_uuid: str) -> int | None:
-        with self.execution_writer() as db:
+        with self.execution_writer() as db, self._requeue_snapshot_lock:
             pending = self._pending_requeues.get(claim_id)
-            if pending is not None:
-                if pending[:2] != (task_id, gpu_uuid):
-                    return None
-                if self._verify_requeue(task_id, claim_id, gpu_uuid, pending[2]):
-                    return pending[2]
-                # Verified noncommit. Re-evaluate eligibility in this write transaction.
-            if self.cancellation_storage_failed or claim_id in self._unverified_retention:
+            if pending and pending[:2] != (task_id, gpu_uuid):
                 return None
-            generation = read_admission(db).admission_generation
-            version = requeue_claim(db, task_id, claim_id, gpu_uuid, generation)
+            committed = pending and self._verify_requeue(task_id, claim_id, gpu_uuid, pending[2])
+            version = None
+            try:
+                if (not committed and not self.cancellation_storage_failed
+                        and claim_id not in self._unverified_retention):
+                    generation = read_admission(db).admission_generation
+                    version = requeue_claim(db, task_id, claim_id, gpu_uuid, generation)
+                if pending and len(self._pending_requeues) == 1:
+                    self._set_requeue_pause(db, False, versioned=version is not None)
+            except sqlite3.Error as error:
+                # 原尝试已证实未提交，重试尚未 COMMIT。退出写连接回滚后再清理。
+                if pending and not committed:
+                    raise _RequeueRolledBack(claim_id, pending, error) from error
+                raise
             if version is None:
+                if pending:
+                    try:
+                        db.execute("COMMIT")
+                    except sqlite3.Error as error:
+                        raise RequeueCommitUnknown("无法核实回队核对标记已解除") from error
+                    del self._pending_requeues[claim_id]
+                    return pending[2] if committed else None
                 return None
             try:
                 db.execute("COMMIT")
             except sqlite3.Error as error:
                 if rollback_open_transaction(db):
+                    if pending:
+                        raise _RequeueRolledBack(claim_id, pending, error) from error
                     raise
                 db.close()
                 # Keep the exact attempt under the execution lock until its receipt can be read.
-                self._pending_requeues[claim_id] = (task_id, gpu_uuid, version)
+                binding = (task_id, gpu_uuid, version)
+                self._pending_requeues[claim_id] = binding
                 if not self._verify_requeue(task_id, claim_id, gpu_uuid, version):
+                    if pending:
+                        raise _RequeueRolledBack(claim_id, binding) from error
+                    del self._pending_requeues[claim_id]
                     raise sqlite3.OperationalError("已核实回队事务未提交") from error
+            self._pending_requeues.pop(claim_id, None)
             return version
 
     def _verify_requeue(self, task_id: str, claim_id: str, gpu_uuid: str, version: int) -> bool:
-        """Clear this guard only on proof of commit or noncommit in one committed snapshot."""
+        """只核对历史提交。当前回队资格由写事务另行裁决。"""
         try:
             with closing(self._connect_readonly()) as observer:
                 outcome = observer.execute("""
@@ -445,7 +535,6 @@ class SubmissionStore:
             receipt is None and ((released is None and status == "admitted") or cancelled)
         ):
             raise RequeueCommitUnknown("无法证实原领取回队结果")
-        del self._pending_requeues[claim_id]
         return committed
 
     def confirm_start(
@@ -653,9 +742,13 @@ class SubmissionStore:
             db.execute("PRAGMA query_only = ON")
             db.execute("BEGIN")
             # 首次读取固定 WAL 快照，后续读取沿用同一已提交版本。
-            version = db.execute(
-                "SELECT snapshot_version FROM queue_state WHERE id = 1"
-            ).fetchone()[0]
+            with self._requeue_snapshot_lock:
+                version, paused = db.execute(
+                    "SELECT snapshot_version, EXISTS(SELECT 1 FROM requeue_pause) "
+                    "FROM queue_state WHERE id = 1"
+                ).fetchone()
+                if bool(self._pending_requeues) != paused:
+                    raise sqlite3.DatabaseError("回队核对状态尚未同步")
             admission = read_admission(db)
             reason = dispatch_options(db, admission).waiting_reason
             if task_id is None:
@@ -668,6 +761,9 @@ class SubmissionStore:
                        SELECT t.task_id, t.name, t.enqueue_seq, t.queued_at, t.status,
                               ranked.queue_position, r.outcome, f.start_fact,
                               f.reconciliation_pending,
+                              EXISTS (SELECT 1 FROM cancellation_recovery_blocks b
+                                      WHERE b.task_id=t.task_id AND b.owner_id=t.owner_id)
+                                  AS cancel_blocked,
                               ({CANCEL_ELIGIBLE_SQL}) AS can_cancel
                        FROM tasks AS t LEFT JOIN ranked ON ranked.task_id = t.task_id
                        LEFT JOIN simulated_results r ON r.task_id = t.task_id
@@ -680,6 +776,9 @@ class SubmissionStore:
                 rows = db.execute(
                     f"""SELECT t.task_id, t.name, t.enqueue_seq, t.queued_at, t.status,
                               output.output_id, r.outcome, f.start_fact, f.reconciliation_pending,
+                              EXISTS (SELECT 1 FROM cancellation_recovery_blocks b
+                                      WHERE b.task_id=t.task_id AND b.owner_id=t.owner_id)
+                                  AS cancel_blocked,
                               ({CANCEL_ELIGIBLE_SQL}) AS can_cancel,
                               CASE WHEN t.status = 'queued' THEN (
                                   SELECT count(*) + 1 FROM tasks AS earlier
@@ -706,9 +805,24 @@ class SubmissionStore:
                     facts[key] = CancellationFact(
                         request_id=request_id, state=state, reason=cancel_reason
                     )
-            reasons = {"queued": reason, "admitted": admitted_waiting_reason(admission)}
-            tasks = [
-                TaskView(
+            monitoring = admitted_waiting_reason(admission)
+            if (not paused and self.cancellation_storage_failed and reason == "waiting_dispatch"
+                    and any(row["status"] == "queued" for row in rows)):
+                # 全局存储故障没有可发布的取消隔离记录，不能报告正常等待。
+                raise sqlite3.DatabaseError("无法核实取消恢复状态")
+            tasks = []
+            for row in rows:
+                reasons = []
+                if row["status"] in ("queued", "admitted"):
+                    if paused:
+                        reasons.append("requeue_pending")
+                    if row["status"] == "admitted" and row["cancel_blocked"]:
+                        reasons.append("cancellation_recovery")
+                    if monitoring:
+                        reasons.append(monitoring)
+                    if not reasons and row["status"] == "queued":
+                        reasons.append(reason)
+                tasks.append(TaskView(
                     task_id=row["task_id"],
                     name=row["name"],
                     enqueue_seq=str(row["enqueue_seq"]),
@@ -716,7 +830,8 @@ class SubmissionStore:
                     status=row["status"],
                     failure_reason="oom" if row["outcome"] == "oom" else None,
                     queue_position=row["queue_position"],
-                    waiting_reason=reasons.get(row["status"]),
+                    waiting_reason=reasons[0] if reasons else None,
+                    additional_waiting_reasons=reasons[1:],
                     allocation_unresolved=(
                         row["status"] in ("running", "admitted") and row["start_fact"] is None
                     ),
@@ -724,9 +839,7 @@ class SubmissionStore:
                     reconciliation_pending=row["reconciliation_pending"],
                     can_cancel=row["can_cancel"],
                     cancellation=facts.get(row["task_id"]),
-                )
-                for row in rows
-            ]
+                ))
         return str(version), tasks, output_id
 
     @staticmethod

@@ -1,8 +1,8 @@
 # BMAD 作业要求与流程
 
-2026-12-10 交付核对见[队长收尾检查](closeout/final-delivery.md)、[Clever 综合验收与安装复现](clever-acceptance.md)、[实验 A 结果](closeout/experiment-a-results.md)和[项目复盘](../retrospective.md)。下表保留课程规划阶段的历史记录。
+2026-12-10 交付核对见[队长收尾检查](closeout/final-delivery.md)、[Clever 综合验收与安装复现](clever-acceptance.md)、[实验 A 结果](closeout/experiment-a-results.md)和[项目复盘](../retrospective.md)。下表于 2026-12-13 按仓库证据更新。历史进度可在 [PR #31 合入版本](https://github.com/108Rocket/LabQueue/blob/602917a0ea27bb084b027634ddca10e6a4411dad/docs/course-requirements.md)查看。
 
-依据用户提供的 `BMAD讲义+作业.pptx` 第 31–39 页和用户确认的交付范围整理。LabQueue 的具体技术方案仍需人工评审。
+依据用户提供的 `BMAD讲义+作业.pptx` 第 31–39 页和用户确认的交付范围整理。组内评审、技术验收及最终交付分别记录。
 
 **本组交付口径**　仅通过 GitHub 仓库交付。不汇报、不录屏、不做实验 B，保留实验 A。
 
@@ -16,16 +16,16 @@ LabQueue 可重点分析同卡重复分配、任务重复领取、取消与启�
 
 | 交付物 | 硬性要求 | 当前状态 |
 | --- | --- | --- |
-| `product-brief.md` | 问题、用户、成功度量、范围外 | 输入草稿，未评审 |
-| `PRD.md` | FR 编号，至少 2 条可测 NFR，范围外 | M1 组内评审通过，课程签核状态见下文 |
-| `architecture.md` | 至少 5 条 ADR，每条有否决方案及理由 | M2 组内评审通过，课程签核状态见下文 |
-| `epics.md` + Story | 至少 12 条；验收条件可直接转为断言 | 已有草案，待评审 |
-| `project-context.md` | 栈和版本，至少 8 条具体实现规则 | 草稿已同步当前 ADR、Story 与决策，待人工签核 |
-| `sprint-status.yaml` | 纳入 Git，真实多次更新 | 规划就绪 PASS 后已生成；Story 1.1 已验收，Story 1.2 已通过独立验收。见 [Sprint 状态](../_bmad-output/implementation-artifacts/sprint-status.yaml)。 |
-| 源码 + 测试 | README 可运行，每条 NFR 有测试证据 | Story 1.1 和 Story 1.2 已完成 Windows 本地模拟的独立验收。单卡释放后领取顺序待 Story 2.2 联调，完整功能和 NFR 验收待完成 |
-| `decision-log.md` | 至少 15 条，至少 5 条真实否决或实质修改 AI 输出 | 已有真实约束及 D-001 至 D-011，数量要求未完成 |
-| `retrospective.md` | 度量表、实验 A 结论 | 空白记录模板 |
-| README | 启动、分工、AI 声明 | 已有启动说明与四人分工方案，环境复现、实名和学号、确切模型待补齐 |
+| `product-brief.md` | 问题、用户、成功度量、范围外 | [产品简报](../_bmad-output/planning-artifacts/product-brief.md)保留原草稿标记。[排队经历来源](closeout/user-feedback.md)已核实，用户采用率未调查。 |
+| `PRD.md` | FR 编号，至少 2 条可测 NFR，范围外 | [PRD](../_bmad-output/planning-artifacts/PRD.md) 已通过 M1 组内评审，含两项可测 NFR。 |
+| `architecture.md` | 至少 5 条 ADR，每条有否决方案及理由 | [架构](../_bmad-output/planning-artifacts/architecture.md)已通过 M2 组内评审，包含 AD-1 至 AD-8。 |
+| `epics.md` + Story | 至少 12 条；验收条件可直接转为断言 | [4 个 Epic](../_bmad-output/planning-artifacts/epics.md) 共 16 个 Story，均已完成模拟范围内的实现及验收。 |
+| `project-context.md` | 栈和版本，至少 8 条具体实现规则 | [项目上下文](../_bmad-output/project-context.md)列出版本、13 条规则和真实执行限制。 |
+| `sprint-status.yaml` | 纳入 Git，真实多次更新 | [Sprint 状态](../_bmad-output/implementation-artifacts/sprint-status.yaml)已多次提交。4 个 Epic 和 16 个 Story 标记完成，5 项复盘行动单列跟踪。 |
+| 源码 + 测试 | README 可运行，每条 NFR 有测试证据 | [综合验收](clever-acceptance.md)覆盖 4 个模拟门槛和 2 项 NFR。[回队专项复验](closeout/a1-a2-assessment.md)已完成，最终候选复跑由 F15 跟踪。 |
+| `decision-log.md` | 至少 15 条，至少 5 条真实否决或实质修改 AI 输出 | [17 项正式决策](../decision-log.md)中有 6 项实质修改。[来源及证据限制](decision-evidence-early.md)已记录。 |
+| `retrospective.md` | 度量表、实验 A 结论 | [复盘](../retrospective.md)含两轮实施、实验 A 五项度量、规划成本估算条件与记录局限。 |
+| README | 启动、分工、AI 声明 | [README](../README.md)提供启动和检查命令、四人分工及工具说明。[贡献核对稿](closeout/contributors/README.md)列出尚未核实的配置。 |
 
 规划文档默认在 `_bmad-output/planning-artifacts/`，实施产物在 `implementation-artifacts/`；`decision-log.md` 和 `retrospective.md` 位于根目录。BMAD 新技能可能按工作空间生成文件夹；最终应维护课程指定名称的提交入口与上游产物链接，避免多份失去同步。
 
@@ -56,7 +56,7 @@ LabQueue 可重点分析同卡重复分配、任务重复领取、取消与启�
 - 第 3 周：周五 M3，核心 Epic 可运行，验收证据纳入仓库。
 - 第 4 周：完成剩余 Story、实验 A、复盘；周五 M4，通过 GitHub 交付并封存仓库，以最后一次提交为准。
 
-原课件要求 M1/M2 通过后才能进入功能实施。模拟首版规划就绪已判为 PASS，M1/M2 已通过组内评审，项目成员已确认进入 M3；老师未明确是否另需签核，仓库未记录课程签核结果。见 [M2 就绪预检及组内评审记录](../_bmad-output/planning-artifacts/m2-readiness-preflight.md#m1m2-组内评审记录)。Story 1.1 和 Story 1.2 已通过本地模拟的独立验收。M3 与全项目验收待完成。课程开课日期未知，不能凭本机日期推算四个截止日。
+原课件要求 M1/M2 通过后才能进入功能实施。模拟首版规划就绪已判为 PASS，M1/M2 已通过组内评审，项目成员已确认进入 M3；老师未明确是否另需签核，仓库未记录课程签核结果。见 [M2 就绪预检及组内评审记录](../_bmad-output/planning-artifacts/m2-readiness-preflight.md#m1m2-组内评审记录)。M3 的模拟实现及验证已有[验收证据](clever-acceptance.md)。M4 仍需[最终版本复验及交付记录](course-closeout-status.md)。课程开课日期未知，不能凭本机日期推算四个截止日。
 
 ## 实验 A（第 34 页）
 

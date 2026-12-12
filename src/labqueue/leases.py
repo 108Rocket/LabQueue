@@ -22,7 +22,7 @@ class ClaimedLease:
 
 @dataclass(frozen=True, slots=True)
 class ClaimBlocked:
-    reason: WaitingReason | Literal["queue_empty", "requeue_required"]
+    reason: WaitingReason | Literal["queue_empty", "requeue_required", "cancellation_recovery"]
 
 
 class ClaimCommitUnknown(Exception):
@@ -42,7 +42,7 @@ ClaimResult = ClaimedLease | ClaimBlocked
 
 @dataclass(frozen=True, slots=True)
 class DispatchOptions:
-    waiting_reason: WaitingReason | Literal["requeue_required"]
+    waiting_reason: WaitingReason | Literal["requeue_required", "cancellation_recovery"]
     head_task_id: str | None = None
     gpu_uuid: str | None = None
 
@@ -134,13 +134,18 @@ def dispatch_options(db: sqlite3.Connection, state: AdmissionState) -> DispatchO
     if head_id is not None and db.execute(
         "SELECT 1 FROM cancellation_recovery_blocks WHERE task_id=?", (head_id,)
     ).fetchone():
-        return DispatchOptions("gpu_visibility_unknown", head_id)
+        return DispatchOptions("cancellation_recovery", head_id)
 
-    if head is not None and db.execute(
-        "SELECT 1 " + REQUEUE_CANDIDATES + " AND task.enqueue_seq < ? LIMIT 1",
-        (state.admission_generation, head[1]),
-    ).fetchone():
-        return DispatchOptions("requeue_required", head_id)
+    if head is not None:
+        earlier = db.execute(
+            "SELECT EXISTS(SELECT 1 FROM cancellation_recovery_blocks b "
+            "WHERE b.task_id=task.task_id) " + REQUEUE_CANDIDATES +
+            " AND task.enqueue_seq < ? ORDER BY task.enqueue_seq LIMIT 1",
+            (state.admission_generation, head[1]),
+        ).fetchone()
+        if earlier is not None:
+            return DispatchOptions("cancellation_recovery" if earlier[0] else "requeue_required",
+                                   head_id)
 
     if not state.candidate_uuids:
         return DispatchOptions("gpu_busy", head_id)

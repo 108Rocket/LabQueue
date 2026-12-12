@@ -162,10 +162,14 @@ function makePage(detail, shared = makeSharedVersionStore(), scope = "test-sessi
   };
 }
 
-test("回队提交更新两页的实际队位和取消入口，并挡住本页及跨页的旧响应", async () => {
+function requeueSnapshots(...args) {
   const { execFileSync } = require("node:child_process");
   const python = join(__dirname, "..", ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
-  const responses = JSON.parse(execFileSync(python, [join(__dirname, "requeue_snapshots.py")], { encoding: "utf8" }));
+  return JSON.parse(execFileSync(python, [join(__dirname, "requeue_snapshots.py"), ...args], { encoding: "utf8" }));
+}
+
+test("回队提交更新两页的实际队位和取消入口，并挡住本页及跨页的旧响应", async () => {
+  const responses = requeueSnapshots();
   const row = responses.latest.detail.task;
   assert.equal(row.queue_position, 2);
   assert.equal(row.can_cancel, true);
@@ -212,8 +216,219 @@ test("回队提交更新两页的实际队位和取消入口，并挡住本页�
   }
 });
 
+for (const [scenario, title] of [["write", "重试写入回滚"], ["commit", "重试提交回滚"],
+  ["committed", "原回队已提交，另一卡保留"], ["retried", "重试回队成功，另一卡保留"]]) {
+  for (const [reason, label] of [["gpu_monitoring_failed", /监测失败/],
+    ["gpu_observation_expired", /观测已过期/], ["gpu_visibility_unknown", /占用状态待确认/]]) {
+    // 两页共用同一组真实响应。生成失败也只影响这一组。
+    let responses;
+    for (const detail of [false, true]) {
+      test(`F1-R2-B1 ${title} ${reason} ${detail ? "详情" : "列表"}`, async () => {
+        responses ??= Promise.resolve().then(() => requeueSnapshots(scenario, reason));
+        const { during, latest, healthy } = await responses;
+        const here = detail ? "detail" : "list";
+        const there = detail ? "list" : "detail";
+        const row = latest.detail.task;
+        assert.equal(row.status, "admitted");
+        assert.equal(row.execution_fact, "not_started");
+        assert.equal(row.reconciliation_pending, true);
+        assert.equal(row.can_cancel, true);
+        assert.equal(row.waiting_reason, reason);
+        assert.equal(row.additional_waiting_reasons, undefined);
+        assert.deepEqual(during.detail.task, { ...row, waiting_reason: "requeue_pending",
+          additional_waiting_reasons: [reason] });
+        const shared = makeSharedVersionStore();
+        const page = makePage(detail, shared, "test-session", row.task_id);
+        const peer = makePage(!detail, shared, "test-session", row.task_id);
+
+        function verifyRetained(view, isDetail) {
+          assert.match(view.rows(), /已核实尚未启动 · 原卡保留/);
+          assert.equal(view.rows().match(/原卡保留/g)?.length, 1);
+          assert.match(view.rows(), label);
+          if (isDetail) assert.equal(view.button("取消任务")?.disabled, false);
+          else assert.ok(view.links().some(link => !link.hidden && link.textContent === "前往详情取消"
+            && link.href === `/tasks/${row.task_id}`));
+        }
+        page.reply(0, during[here]);
+        peer.reply(0, during[there]);
+        await settle();
+        assert.match(page.rows(), /正在核对回队结果/);
+        verifyRetained(page, detail);
+        verifyRetained(peer, !detail);
+        const late = page.refresh();
+        const latePeer = peer.refresh();
+        const current = page.refresh();
+        page.reply(2, latest[here]);
+        await current;
+        assert.doesNotMatch(page.rows(), /正在核对回队结果/);
+        verifyRetained(page, detail);
+        await peer.fire("storage", { key: versionKey });
+        function verifyStalePeer() {
+          assert.match(peer.feedback(), /上次确认/);
+          if (!detail) assert.equal(peer.button("取消任务")?.disabled, true);
+          else assert.ok(!peer.links().some(link => !link.hidden && link.textContent === "前往详情取消"));
+        }
+        verifyStalePeer();
+        page.reply(1, during[here]);
+        peer.reply(1, during[there]);
+        await Promise.all([late, latePeer]);
+        verifyStalePeer();
+        assert.equal(shared.values.get(versionKey), latest[here].snapshot_version);
+        assert.doesNotMatch(page.rows(), /正在核对回队结果/);
+        verifyRetained(page, detail);
+        const catchUp = peer.refresh();
+        peer.reply(2, latest[there]);
+        await catchUp;
+        verifyRetained(peer, !detail);
+        assert.doesNotMatch(peer.rows(), /正在核对回队结果/);
+
+        assert.deepEqual(healthy.detail.task, { ...row, waiting_reason: null });
+        const stale = page.refresh();
+        const recovered = page.refresh();
+        page.reply(4, healthy[here]);
+        await recovered;
+        page.reply(3, latest[here]);
+        await stale;
+        assert.equal(shared.values.get(versionKey), healthy[here].snapshot_version);
+        assert.match(page.rows(), /已核实尚未启动 · 原卡保留/);
+        assert.doesNotMatch(page.rows(), /核对回队|监测失败|观测已过期|占用状态待确认/);
+      });
+    }
+  }
+}
+
 for (const detail of [false, true]) {
   const view = detail ? "详情" : "列表";
+  for (const committed of [true, false]) {
+    for (const [reason, label] of [["gpu_monitoring_failed", /监测失败/],
+      ["gpu_observation_expired", /观测已过期/], ["gpu_visibility_unknown", /占用状态待确认/]]) {
+      test(`${view}回队核对与监测异常并存 ${committed} ${reason}`, async () => {
+        const shared = makeSharedVersionStore();
+        const page = makePage(detail, shared);
+        const peer = makePage(!detail, shared);
+        const pending = { waiting_reason: "requeue_pending", can_cancel: true,
+          ...(committed ? { queue_position: 1 } : { status: "admitted", queue_position: null,
+            reconciliation_pending: true }) };
+        const both = { ...pending, additional_waiting_reasons: [reason] };
+        const restored = { waiting_reason: reason, queue_position: 1, can_cancel: true };
+        const read = page.refresh();
+        page.reply(1, snapshot(detail, "11", both));
+        await read;
+        page.reply(0, snapshot(detail, "10", pending));
+        peer.reply(0, snapshot(!detail, "10", pending));
+        await settle();
+        assert.match(page.rows(), /正在核对回队结果/);
+        assert.match(page.rows(), label);
+        assert.match(page.rows(), committed ? /全局队位 1/ : /原卡保留/);
+        assert.equal(peer.rows(), "");
+        const stale = page.refresh();
+        const latest = peer.refresh();
+        peer.reply(1, snapshot(!detail, "12", restored));
+        await latest;
+        page.reply(2, snapshot(detail, "11", both));
+        await stale;
+        assert.match(page.feedback(), /上次确认/);
+        assert.match(peer.rows(), label);
+        assert.doesNotMatch(peer.rows(), /核对回队|原卡保留/);
+        const late = page.refresh();
+        const refresh = page.refresh();
+        page.reply(4, snapshot(detail, "12", restored));
+        await refresh;
+        page.reply(3, snapshot(detail, "11", both));
+        await late;
+        assert.match(page.rows(), label);
+        assert.doesNotMatch(page.rows(), /核对回队|原卡保留/);
+        assert.equal(shared.values.get(versionKey), "12");
+      });
+    }
+  }
+
+  test(`${view}已获准任务显示自身取消恢复阻断并拒绝矛盾响应`, async () => {
+    const page = makePage(detail);
+    const blocked = { status: "admitted", queue_position: null,
+      waiting_reason: "cancellation_recovery", can_cancel: false };
+    function assertNoAction() {
+      if (detail) assert.ok(!page.button("取消任务"));
+      else assert.ok(!page.links().some(link => link.textContent === "前往详情取消"));
+    }
+    const monitoring = "gpu_monitoring_failed";
+    page.reply(0, snapshot(detail, "6", { ...blocked, waiting_reason: "requeue_pending",
+      additional_waiting_reasons: ["cancellation_recovery", monitoring] }));
+    await settle();
+    assert.match(page.rows(), /正在核对回队结果/);
+    assert.match(page.rows(), /正在核对取消结果/);
+    assert.match(page.rows(), /监测失败/);
+    assertNoAction();
+    const remaining = page.refresh();
+    page.reply(1, snapshot(detail, "7", { ...blocked, additional_waiting_reasons: [monitoring] }));
+    await remaining;
+    assert.doesNotMatch(page.rows(), /正在核对回队结果/);
+    assert.match(page.rows(), /正在核对取消结果/);
+    assert.match(page.rows(), /监测失败/);
+    assertNoAction();
+    const recovered = page.refresh();
+    page.reply(2, snapshot(detail, "8", blocked));
+    await recovered;
+    assert.doesNotMatch(page.rows(), /监测失败/);
+    assert.match(page.rows(), /正在核对取消结果/);
+    assert.match(page.rows(), /原卡保留/);
+    assertNoAction();
+    for (const invalid of [{ can_cancel: true }, { additional_waiting_reasons: ["gpu_busy"] },
+      { additional_waiting_reasons: ["gpu_monitoring_failed", "gpu_visibility_unknown"] }]) {
+      const refresh = page.refresh();
+      page.reply(page.fetches.length - 1, snapshot(detail, "9", { ...blocked, ...invalid }));
+      await refresh;
+      assert.match(page.feedback(), /上次确认/);
+      assert.match(page.rows(), /正在核对取消结果/);
+      assertNoAction();
+    }
+  });
+
+  test(`${view}与另一页共享回队核对版本，迟到响应不能回退等待原因`, async () => {
+    const shared = makeSharedVersionStore();
+    const page = makePage(detail, shared);
+    const peer = makePage(!detail, shared);
+    const pending = { waiting_reason: "requeue_pending", can_cancel: true };
+    const ordinary = { waiting_reason: "waiting_dispatch", can_cancel: true };
+    page.reply(0, snapshot(detail, "8", pending));
+    await settle();
+    assert.match(page.rows(), /正在核对回队结果，暂缓派发。/);
+    peer.reply(0, snapshot(!detail, "7", ordinary));
+    await settle();
+    assert.equal(peer.rows(), "");
+    const lateHere = page.refresh();
+    const lateThere = peer.refresh();
+    const next = peer.refresh();
+    peer.reply(2, snapshot(!detail, "9", ordinary));
+    await next;
+    assert.match(peer.rows(), /等待调度。/);
+    page.reply(1, snapshot(detail, "8", pending));
+    peer.reply(1, snapshot(!detail, "8", pending));
+    await Promise.all([lateHere, lateThere]);
+    assert.match(page.feedback(), /上次确认/);
+    assert.doesNotMatch(peer.rows(), /核对回队/);
+    const refreshed = page.refresh();
+    page.reply(2, snapshot(detail, "9", ordinary));
+    await refreshed;
+    assert.match(page.rows(), /等待调度。/);
+    assert.doesNotMatch(page.rows(), /核对回队/);
+    assert.equal(shared.values.get(versionKey), "9");
+  });
+
+  test(`${view}区分取消恢复阻断与原卡保留期间的回队核对`, async () => {
+    const page = makePage(detail);
+    page.reply(0, snapshot(detail, "1", { waiting_reason: "cancellation_recovery" }));
+    await settle();
+    assert.match(page.rows(), /正在核对取消结果，暂缓派发。/);
+    const next = page.refresh();
+    page.reply(1, snapshot(detail, "2", { status: "admitted", queue_position: null,
+      waiting_reason: "requeue_pending", reconciliation_pending: true }));
+    await next;
+    assert.match(page.rows(), /已核实尚未启动 · 原卡保留/);
+    assert.match(page.rows(), /正在核对回队结果，暂缓派发。/);
+    assert.doesNotMatch(page.rows(), /核对取消|等待调度/);
+  });
+
   test(`${view}保留较新的队位与原因，按精确十进制版本比较`, async () => {
     const shared = makeSharedVersionStore();
     const page = makePage(detail, shared);

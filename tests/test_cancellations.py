@@ -1046,7 +1046,7 @@ def test_queued_recovery_block_repeated_failure_and_success(database, monkeypatc
             assert_view(client, headers, task, "queued", False)
             publish(client, {GPU_1: "idle", GPU_2: "idle"})
             before_claim = history(database)
-            assert client.app.state.claim_head() == ClaimBlocked("gpu_visibility_unknown")
+            assert client.app.state.claim_head() == ClaimBlocked("cancellation_recovery")
             assert history(database) == before_claim
             assert before_claim["gpu_leases"] == []
         client.app.state.wake_recovery()
