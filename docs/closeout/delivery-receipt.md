@@ -23,6 +23,14 @@
 - **P1-02**　浏览器、HTTP 和风险脚本与实测输出相符。验收清单 14/14、实验 A 41/41、历史截图 21/21 校验一致。
 - **P1-03**　Sprint 状态文件在技术候选处有 33 次提交，可追溯两阶段实施。两轮 Sprint 的独立计划及结项记录不完整。
 
+## F19 最终进度与版本定位
+
+[PR #34](https://github.com/108Rocket/LabQueue/pull/34) 以 `825c59d` 为基线，仅登记本回执、[课程进度表](../course-closeout-status.md)、[课程要求](../course-requirements.md)和 [README](../../README.md)。本轮最终提交由该 PR 的合并事件唯一确定，避免在提交前预填尚不存在的哈希。
+
+1. 打开 PR #34，确认显示 **Merged** 且目标为 `main`。点击合并提交可读取完整 SHA。也可打开 [GitHub 公开记录](https://api.github.com/repos/108Rocket/LabQueue/pulls/34)，在 `merged` 为 true 后读取 `merge_commit_sha`。
+2. 核对该次交付时的远端 `main` 与合并提交一致，并从该提交打开进度表、回执、验收报告及校验清单。仓库以后如有更新，仍可按 PR 的合并提交查看本次交付快照。
+3. F19 勾选在状态 PR 合入并核对后生效。F18、F19 仅登记这次交付操作。其他条目的原分工签收状态保留，未将独立 AI 复核登记成组员意见。
+
 ## 交付限制
 
 [成员声明](contributors/README.md#尚待核实)保留 Clever 确切模型和 108Rocket 其余阶段的使用范围缺口。G-C 领取回执及未取得的成员签收仍按[进度表](../course-closeout-status.md)列示。M1、M2 的组内结论不等于教师签核。

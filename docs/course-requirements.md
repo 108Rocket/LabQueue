@@ -22,7 +22,7 @@ LabQueue 可重点分析同卡重复分配、任务重复领取、取消与启�
 | `epics.md` + Story | 至少 12 条；验收条件可直接转为断言 | [4 个 Epic](../_bmad-output/planning-artifacts/epics.md) 共 16 个 Story，均已完成模拟范围内的实现及验收。 |
 | `project-context.md` | 栈和版本，至少 8 条具体实现规则 | [项目上下文](../_bmad-output/project-context.md)列出版本、13 条规则和真实执行限制。 |
 | `sprint-status.yaml` | 纳入 Git，真实多次更新 | [Sprint 状态](../_bmad-output/implementation-artifacts/sprint-status.yaml)已多次提交。4 个 Epic 和 16 个 Story 标记完成，5 项复盘行动单列跟踪。 |
-| 源码 + 测试 | README 可运行，每条 NFR 有测试证据 | [综合验收](clever-acceptance.md)覆盖 4 个模拟门槛和 2 项 NFR。[回队专项复验](closeout/a1-a2-assessment.md)及 [F15 候选复跑](closeout/acceptance-de6bafd/README.md#f15-技术验收)已完成，交付复核仍在进行。 |
+| 源码 + 测试 | README 可运行，每条 NFR 有测试证据 | [综合验收](clever-acceptance.md)覆盖 4 个模拟门槛和 2 项 NFR。[回队专项复验](closeout/a1-a2-assessment.md)及 [F15 候选复跑](closeout/acceptance-de6bafd/README.md#f15-技术验收)已完成，[独立复核与合入凭据](closeout/delivery-receipt.md)可查。 |
 | `decision-log.md` | 至少 15 条，至少 5 条真实否决或实质修改 AI 输出 | [17 项正式决策](../decision-log.md)中有 6 项实质修改。[来源及证据限制](decision-evidence-early.md)已记录。 |
 | `retrospective.md` | 度量表、实验 A 结论 | [复盘](../retrospective.md)按 Git 历史追溯两阶段实施，列出实验 A 五项度量和规划成本估算条件。两轮 Sprint 的独立计划及结项记录不完整。 |
 | README | 启动、分工、AI 声明 | [README](../README.md)提供启动和检查命令、四人分工及工具说明。[贡献核对稿](closeout/contributors/README.md)列出尚未核实的配置。 |
@@ -56,7 +56,7 @@ LabQueue 可重点分析同卡重复分配、任务重复领取、取消与启�
 - 第 3 周：周五 M3，核心 Epic 可运行，验收证据纳入仓库。
 - 第 4 周：完成剩余 Story、实验 A、复盘；周五 M4，通过 GitHub 交付并封存仓库，以最后一次提交为准。
 
-原课件要求 M1/M2 通过后才能进入功能实施。模拟首版规划就绪已判为 PASS，M1/M2 已通过组内评审，项目成员已确认进入 M3；老师未明确是否另需签核，仓库未记录课程签核结果。见 [M2 就绪预检及组内评审记录](../_bmad-output/planning-artifacts/m2-readiness-preflight.md#m1m2-组内评审记录)。M3 的模拟实现及验证已有[验收证据](clever-acceptance.md)。M4 仍需[最终版本复验及交付记录](course-closeout-status.md)。课程开课日期未知，不能凭本机日期推算四个截止日。
+原课件要求 M1/M2 通过后才能进入功能实施。模拟首版规划就绪已判为 PASS，M1/M2 已通过组内评审，项目成员已确认进入 M3；老师未明确是否另需签核，仓库未记录课程签核结果。见 [M2 就绪预检及组内评审记录](../_bmad-output/planning-artifacts/m2-readiness-preflight.md#m1m2-组内评审记录)。M3 的模拟实现及验证已有[验收证据](clever-acceptance.md)。M4 的 [GitHub 交付回执](closeout/delivery-receipt.md)和[进度表](course-closeout-status.md)记录版本及尚未核实的事项。课程开课日期未知，不能凭本机日期推算四个截止日。
 
 ## 实验 A（第 34 页）
 
